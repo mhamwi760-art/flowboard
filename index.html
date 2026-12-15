@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=5">
+<link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
 <div class="app">
@@ -66,8 +66,8 @@
    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></svg>
    <span>Drop files here or <u>browse</u></span><small>Images and videos, saved in this browser</small></label>
   <div class="media" id="media"></div>
-  <h3>Notes <span id="n-n"></span></h3>
-  <form class="notef" id="note-add"><textarea id="note-in" rows="2" placeholder="Post an update, feedback or a decision"></textarea><button class="btn ghost">Post note</button></form>
+  <div class="hrow"><h3>Comments &amp; history <span id="n-n"></span></h3><label class="hsw"><input type="checkbox" id="h-show" checked> Show history</label></div>
+  <form class="notef" id="note-add"><textarea id="note-in" rows="2" placeholder="Write an update: what happened, what's next…"></textarea><button class="btn ghost">Post comment</button></form>
   <div id="notes" class="notes"></div>
   <p class="meta" id="t-meta"></p>
  </div>
@@ -120,6 +120,6 @@
 <div id="cmenu" class="cmenu" role="menu" hidden></div>
 <div id="toast" role="status"><span id="toast-t"></span><button id="toast-u" hidden>Undo</button></div>
 
-<script src="app.js?v=5"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
