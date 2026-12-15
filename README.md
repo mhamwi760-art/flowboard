@@ -1,7 +1,25 @@
 # Flowboard
 
-A simple campaign task manager: campaigns, a drag-and-drop board (To do, In progress, In review, Done), task details with descriptions, priority, due dates, checklists, notes, and image and video attachments. Light and dark themes.
+A simple planner with two parts:
 
-Plain HTML, CSS and JavaScript — no build step. Open `index.html` or visit the GitHub Pages site.
+- **Daily tasks** — a day-by-day list with a week strip, times, overdue tasks and one-click "move to today".
+- **Campaigns** — a drag-and-drop board (To do, In progress, In review, Done), a list view, and **Items & payments**: item, supplier, quantity, unit price, total, amount paid and payment status, with totals and budget.
 
-Data is saved in your browser (localStorage), so it stays on the device and browser you use.
+Every task can have a description, priority, due date, assignee, tags, checklist, notes, and images or videos. **Excel report** downloads an .xlsx file with a summary, campaign tasks, items and payments, and daily tasks.
+
+Plain HTML, CSS and JavaScript — no build step.
+
+## Where the data lives
+
+Data is saved in the browser's own database (IndexedDB, named `flowboard`), not in this repository. Updating the site's files never touches it.
+
+- Each browser and device has its own copy.
+- Use **Backup** in the sidebar regularly. It downloads a `.json` file with everything, including images and videos.
+- **Restore** adds a backup's contents back in. Items in both are replaced by the backup's version; nothing else is removed.
+- Clearing the browser's site data deletes the saved copy, so keep backups.
+
+## Changing the site safely
+
+- Never rename the IndexedDB database or its `state` / `files` stores.
+- If the saved data's shape changes, raise `DATA_VERSION` in `app.js` and convert older data in `migrate()`.
+- Bump the `?v=` number on `styles.css` and `app.js` in `index.html` so visitors get the new files right away.
