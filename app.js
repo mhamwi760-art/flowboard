@@ -171,6 +171,14 @@ const stI=Object.fromEntries(ST.map((s,i)=>[s[0],i]));
 const match=(s,parts)=>!s||parts.join(' ').toLowerCase().includes(s);
 function visible(){const s=q.trim().toLowerCase();return inCur().filter(t=>(!pf||t.priority===pf)&&match(s,[t.title,t.desc,t.assignee,(t.tags||[]).join(' '),camp(t.campaign)?.name])).sort(byOrd)}
 const itemTotal=i=>num(i.qty)*num(i.price);
+const lineTotal=l=>num(l.qty)*num(l.price);
+const taskCost=t=>(t.costs||[]).reduce((s,l)=>s+lineTotal(l),0);
+const taskCur=t=>(t.kind!=='daily'&&camp(t.campaign)?.currency)||S.meta.currency||'USD';
+function campCalc(c){ // one campaign's own numbers
+ const ts=campTasks().filter(t=>t.campaign===c.id),is=Object.values(S.items).filter(i=>i.campaign===c.id);
+ const tc=ts.reduce((s,t)=>s+taskCost(t),0),it=is.reduce((s,i)=>s+itemTotal(i),0),paid=is.reduce((s,i)=>s+num(i.paid),0),b=num(c.budget);
+ return{cur:c.currency||'USD',tasks:tc,items:it,total:tc+it,paid,due:Math.max(it-paid,0),budget:b,left:b?b-(tc+it):null,nItems:is.length,nCost:ts.filter(t=>taskCost(t)>0).length};
+}
 const payState=i=>{const t=itemTotal(i),p=num(i.paid);return t>0&&p>=t-0.005?'paid':p>0?'part':'unpaid'};
 const PAYN={paid:'Paid',part:'Part paid',unpaid:'Unpaid'};
 const campIdx=()=>Object.fromEntries(campList().map((c,i)=>[c.id,i]));
@@ -235,6 +243,7 @@ function renderHead(){
   const lt=list.filter(late).length;if(lt)extra.push(`<span class="warn">${lt} overdue</span>`);
   if(c&&(c.start||c.end))extra.push(`<span>${I.cal} ${esc(fdate(c.start)||'…')} – ${esc(fdate(c.end)||'…')}</span>`);
   if(c&&c.goal)extra.push(`<span>Goal: ${esc(c.goal)}</span>`);
+  if(c){const k=campCalc(c);if(k.total||k.budget)extra.push(`<span class="${k.left!==null&&k.left<0?'warn':''}">${I.coin} ${esc(money(k.total,k.cur))}${k.budget?(k.left>=0?' · '+esc(money(k.left,k.cur))+' left':' · '+esc(money(-k.left,k.cur))+' over budget'):''}</span>`)}
   if(c)acts+=`<button class="btn ghost" id="edit-c">${I.edit}Edit campaign</button>`;
   acts+=ctab==='items'?`<button class="btn" id="add-item">${I.plus}Add item</button>`:`<button class="btn" id="new-t">${I.plus}New task</button>`;
  }
@@ -272,6 +281,7 @@ function chips(t,withDate){
  if(t.priority==='urgent'||t.priority==='high')ch.push(`<span class="chip p-${t.priority}">${PRN[t.priority]}</span>`);
  if(withDate&&t.due)ch.push(`<span class="chip ${late(t)?'late':''}">${I.cal}${esc(fdate(t.due))}</span>`);
  if(ck.length)ch.push(`<span class="chip">${I.ck}${cd}/${ck.length}</span>`);
+ const tcost=taskCost(t);if(tcost)ch.push(`<span class="chip cost">${I.coin}${esc(money(tcost,taskCur(t)))}</span>`);
  if((t.media||[]).length)ch.push(`<span class="chip">${I.clip}${t.media.length}</span>`);
  if((t.notes||[]).length)ch.push(`<span class="chip">${I.note}${t.notes.length}</span>`);
  for(const g of (t.tags||[]).slice(0,2))ch.push(`<span class="chip">${esc(g)}</span>`);
@@ -371,6 +381,12 @@ function listHtml(){
 
 /* ---------- items & payments ---------- */
 function moneyHtml(){
+ const c0=cur==='all'?null:camp(cur);
+ if(c0){const k=campCalc(c0),m=v=>esc(money(v,k.cur));
+  return `<div class="mstat tot"><small>Campaign total</small><b>${m(k.total)}</b><span class="sm2">Items ${m(k.items)} + task costs ${m(k.tasks)}</span></div>
+  <div class="mstat paid"><small>Items paid</small><b>${m(k.paid)}</b><span class="sm2">${k.nItems} item${k.nItems===1?'':'s'}</span></div>
+  <div class="mstat due"><small>Items still to pay</small><b>${m(k.due)}</b><span class="sm2">&nbsp;</span></div>
+  <div class="mstat ${k.left!==null&&k.left<0?'over':''}"><small>Budget</small><b>${k.budget?m(k.budget):'Not set'}</b><span class="sm2">${k.budget?(k.left>=0?m(k.left)+' left':m(-k.left)+' over budget'):'Set it in Edit campaign'}</span></div>`}
  const items=itemsIn(),g=moneyBy(items),curs=Object.keys(g),c=cur==='all'?null:camp(cur);
  const cc=c?.currency||curs[0]||S.meta.currency||'USD';
  const line=f=>curs.length?curs.map(k=>esc(money(f(g[k]),k))).join('<br>'):esc(money(0,cc));
@@ -396,10 +412,15 @@ function footHtml(items){
  const x=g[k[0]],n=cur==='all'?5:4;
  return `<tr><td colspan="${n}">Total</td><td class="num">${esc(money(x.total,k[0]))}</td><td class="num">${esc(money(x.paid,k[0]))}</td><td colspan="2">${esc(money(Math.max(x.total-x.paid,0),k[0]))} to pay</td></tr>`;
 }
+function campTableHtml(){
+ const cs=campList();if(!cs.length)return'';
+ return `<h3 class="ctab-h">Each campaign</h3><div class="scroll"><table class="items ctab stack"><thead><tr><th>Campaign</th><th class="num">Task costs</th><th class="num">Items</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Still to pay</th><th class="num">Budget left</th></tr></thead><tbody>${cs.map(c=>{const k=campCalc(c),m=v=>esc(money(v,k.cur));
+  return `<tr><td data-l="Campaign"><button class="cname" data-c="${esc(c.id)}"><span class="dot" style="background:${okCol(c.color)}"></span>${esc(c.name)}</button></td><td class="num" data-l="Task costs">${m(k.tasks)}</td><td class="num" data-l="Items">${m(k.items)}</td><td class="num" data-l="Total"><b>${m(k.total)}</b></td><td class="num" data-l="Paid">${m(k.paid)}</td><td class="num" data-l="Still to pay">${m(k.due)}</td><td class="num ${k.left!==null&&k.left<0?'neg':''}" data-l="Budget left">${k.budget?m(k.left):'—'}</td></tr>`}).join('')}</tbody></table></div>`;
+}
 function itemsHtml(){
  const items=itemsIn();
  if(!items.length)return `<div class="money" id="money">${moneyHtml()}</div><div class="empty" style="min-height:280px"><div><h2>No items yet</h2><p>${q?'Nothing matches your search.':'List what this campaign needs to buy, how many, the price, and what you’ve paid so far.'}</p><button class="btn" id="add-item2">${I.plus}Add the first item</button></div></div>`;
- return `<div class="money" id="money">${moneyHtml()}</div>
+ return `<div class="money" id="money">${moneyHtml()}</div>${cur==='all'?campTableHtml()+'<h3 class="ctab-h">All items</h3>':''}
   <div class="scroll"><table class="items stack"><thead><tr>${cur==='all'?'<th>Campaign</th>':''}<th>Item</th><th>Supplier</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Total</th><th class="num">Paid</th><th>Status</th><th></th></tr></thead>
   <tbody>${items.map(itemRow).join('')}</tbody><tfoot id="ifoot">${footHtml(items)}</tfoot></table></div>
   <button class="add wide" id="add-item3">${I.plus}Add item</button>`;
@@ -537,9 +558,9 @@ function newTask(status,col,title){
  if(isDaily&&col)moveToCat(t,col);if(title)t.title=title;
  S.tasks[t.id]=t;openTask(t.id);setTimeout(()=>{const e=$('#t-title');e.focus({preventScroll:true});e.setSelectionRange(e.value.length,e.value.length)},320);
 }
-const sig={ck:'',m:'',n:''};
+const sig={ck:'',m:'',n:'',co:''};
 function openTask(id){
- const t=S.tasks[id];if(!t)return;openId=id;sig.ck=sig.m=sig.n='';
+ const t=S.tasks[id];if(!t)return;openId=id;sig.ck=sig.m=sig.n=sig.co='';
  const isDaily=t.kind==='daily';
  buildStat(t.kind);
  $('#t-campaign').hidden=isDaily;$('#t-cat').hidden=!isDaily;
@@ -561,12 +582,24 @@ function hideDrawer(){openId=null;$('#drawer').classList.remove('on');$('#drawer
 function closeTask(){
  if(!openId)return;
  const id=openId,t=S.tasks[id],had=dt!==null;
- if(t&&!t.title.trim()&&!t.desc.trim()&&!(t.media||[]).length&&!(t.checklist||[]).length&&!(t.notes||[]).length){clearTimeout(dt);dt=null;delete S.tasks[id];save()}
+ if(t&&!t.title.trim()&&!t.desc.trim()&&!(t.media||[]).length&&!(t.checklist||[]).length&&!(t.costs||[]).length&&!(t.notes||[]).length){clearTimeout(dt);dt=null;delete S.tasks[id];save()}
  else if(had)saveOpen(true);
  hideDrawer();render();
 }
+function costRows(t){
+ const cu=taskCur(t),ls=t.costs||[];
+ return (ls.length?`<div class="co-h"><span>Item</span><span>Price per unit</span><span>Qty</span><span>Total</span><span></span></div>`:'')+ls.map(l=>`<div class="co-row" data-line="${esc(l.id)}"><input data-co="name" value="${esc(l.name)}" placeholder="Item" aria-label="Item"><label class="co-f co-p"><small>Price per unit</small><input data-co="price" inputmode="decimal" value="${esc(l.price??'')}" placeholder="0.00" aria-label="Price per unit"></label><label class="co-f co-q"><small>Qty</small><input data-co="qty" inputmode="decimal" value="${esc(l.qty??'')}" placeholder="1" aria-label="Quantity"></label><b class="co-t">${esc(money(lineTotal(l),cu))}</b><button type="button" class="icon sm" data-cox="${esc(l.id)}" aria-label="Remove line">${I.x}</button></div>`).join('')
+  +(ls.length?`<div class="co-sum"><span>Task total</span><b id="co-total">${esc(money(taskCost(t),cu))}</b></div>`:'<p class="cempty">Add what this task needs: an item, its price per unit and how many.</p>');
+}
+function refreshCosts(t,force){
+ const key=JSON.stringify((t.costs||[]).map(l=>l.id))+taskCur(t);
+ if(force||key!==sig.co){sig.co=key;$('#costs').innerHTML=costRows(t)}
+ else{const cu=taskCur(t);for(const l of t.costs||[]){const r=$('#costs').querySelector(`[data-line="${CSS.escape(l.id)}"] .co-t`);if(r)r.textContent=money(lineTotal(l),cu)}const e=$('#co-total');if(e)e.textContent=money(taskCost(t),cu)}
+ $('#co-n').textContent=(t.costs||[]).length?money(taskCost(t),taskCur(t)):'';$('#co-cur').textContent=taskCur(t);
+}
 function refreshDrawer(){
  const t=S.tasks[openId];if(!t){hideDrawer();return}
+ refreshCosts(t);
  $('#t-status').querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.s===(t.status==='done'||t.kind!=='daily'?t.status||'todo':'todo')));statPill();
  const ck=t.checklist||[],cd=ck.filter(x=>x.done).length;
  $('#ck-n').textContent=ck.length?`${cd} of ${ck.length}`:'';
@@ -777,18 +810,19 @@ async function exportExcel(){
    if(rows.length>1)ws['!autofilter']={ref:X.utils.encode_range({s:{r:0,c:0},e:{r:0,c:rows[0].length-1}})};
    X.utils.book_append_sheet(wb,ws,name)};
   const tasks=campTasks().filter(t=>ids.has(t.campaign)).sort((a,b)=>cname(a.campaign).localeCompare(cname(b.campaign))||stI[a.status]-stI[b.status]||byOrd(a,b));
+  const costTasks=[];
   const items=Object.values(S.items).filter(i=>ids.has(i.campaign)).sort((a,b)=>cname(a.campaign).localeCompare(cname(b.campaign))||byOrd(a,b));
   if((inc.tasks||inc.items)&&camps.length){
-   const rows=[['Campaign','Start','End','Goal','Currency','Budget','Tasks','Done','Progress','Items cost','Paid','Still to pay','Budget left']];
-   for(const c of camps){const ts=tasks.filter(t=>t.campaign===c.id),d=ts.filter(t=>t.status==='done').length,is=items.filter(i=>i.campaign===c.id);
-    const tot=is.reduce((s,i)=>s+itemTotal(i),0),paid=is.reduce((s,i)=>s+num(i.paid),0),b=num(c.budget);
-    rows.push([c.name,c.start||'',c.end||'',c.goal||'',c.currency||'USD',b||'',ts.length,d,ts.length?d/ts.length:0,tot,paid,Math.max(tot-paid,0),b?b-tot:''])}
-   add('Summary',rows,[28,12,12,30,9,12,7,7,9,13,13,13,13],[5,9,10,11,12],[8]);
+   const rows=[['Campaign','Start','End','Goal','Currency','Budget','Tasks','Done','Progress','Task costs','Items cost','Campaign total','Items paid','Items still to pay','Budget left']];
+   for(const c of camps){const ts=tasks.filter(t=>t.campaign===c.id),d=ts.filter(t=>t.status==='done').length,k=campCalc(c);
+    rows.push([c.name,c.start||'',c.end||'',c.goal||'',k.cur,k.budget||'',ts.length,d,ts.length?d/ts.length:0,k.tasks,k.items,k.total,k.paid,k.due,k.budget?k.left:''])}
+   add('Summary',rows,[28,12,12,30,9,12,7,7,9,13,13,14,13,15,13],[5,9,10,11,12,13,14],[8]);
   }
   if(inc.tasks){
    const rows=[['Campaign','Task','Status','Priority','Due date','Assignee','Tags','Checklist','Description','Notes','Files','Created']];
    for(const t of tasks){const ck=t.checklist||[];rows.push([cname(t.campaign),t.title||'Untitled task',STN[t.status]||'To do',PRN[t.priority]||'Medium',t.due||'',t.assignee||'',(t.tags||[]).join(', '),ck.length?`${ck.filter(x=>x.done).length}/${ck.length}`:'',t.desc||'',(t.notes||[]).map(n=>n.t).join(' | '),(t.media||[]).length||'',t.created?dstr(new Date(t.created)):''])}
-   add('Campaign tasks',rows,[24,36,12,10,12,16,18,10,50,40,6,12]);
+   rows[0].push('Cost','Currency');tasks.forEach((t,i)=>rows[i+1].push(taskCost(t),taskCur(t)));
+   add('Campaign tasks',rows,[24,36,12,10,12,16,18,10,50,40,6,12,12,9],[12]);
   }
   if(inc.items){
    const rows=[['Campaign','Item','Supplier','Quantity','Unit price','Total','Paid','Still to pay','Payment status','Currency']];
@@ -802,8 +836,14 @@ async function exportExcel(){
    const ds=daily().filter(x=>range==='all'||(range==='week'?wk.has(x.due):(x.due||'').startsWith(mo))).sort((a,b)=>(a.due||'').localeCompare(b.due||'')||(a.time||'99').localeCompare(b.time||'99'));
    const rows=[['Date','Day','Time','Task','Status','Priority','Assignee','Tags','Checklist','Description']];
    for(const x of ds){const ck=x.checklist||[];rows.push([x.due||'',isDate(x.due)?pdate(x.due).toLocaleDateString(undefined,{weekday:'long'}):'',x.time||'',x.title||'Untitled task',x.status==='done'?'Done':(late(x)?'Overdue':'To do'),PRN[x.priority]||'Medium',x.assignee||'',(x.tags||[]).join(', '),ck.length?`${ck.filter(c=>c.done).length}/${ck.length}`:'',x.desc||''])}
-   add('Daily tasks',rows,[12,11,7,40,10,10,16,18,10,50]);
+   rows[0].push('Cost');ds.forEach((x,i)=>rows[i+1].push(taskCost(x)));
+   add('Daily tasks',rows,[12,11,7,40,10,10,16,18,10,50,12],[10]);
+   costTasks.push(...ds);
   }
+  if(inc.tasks)costTasks.push(...tasks);
+  const lines=[['Where','Task','Item','Price per unit','Quantity','Line total','Currency']];
+  for(const t of costTasks)for(const l of t.costs||[])lines.push([t.kind==='daily'?'Daily tasks':cname(t.campaign),t.title||'Untitled task',l.name||'',num(l.price),num(l.qty),lineTotal(l),taskCur(t)]);
+  if(lines.length>1)add('Task costs',lines,[24,36,30,14,10,14,9],[3,5]);
   if(!wb.SheetNames.length){toast('Nothing to export yet');return}
   const label=cid!=='all'&&camp(cid)?camp(cid).name:'report';
   X.writeFile(wb,`Flowboard ${label} ${today()}.xlsx`.replace(/[\\/:*?"<>|]/g,'-'));
@@ -1118,6 +1158,14 @@ $('#drawer').addEventListener('change',e=>{const f=e.target.dataset.f,t=S.tasks[
 $('#drawer').addEventListener('focusout',e=>{if(e.target.dataset.ci!==undefined)setTimeout(()=>openId&&refreshDrawer(),0);if(dt&&(e.target.dataset.f||e.target.dataset.ci!==undefined))saveOpen(true)});
 $('#t-title').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#t-desc').focus()}});
 $('#ck-add').addEventListener('submit',e=>{e.preventDefault();const v=$('#ck-in').value.trim(),t=S.tasks[openId];if(!v||!t)return;t.checklist=[...(t.checklist||[]),{t:v,done:false}];$('#ck-in').value='';put('tasks',t);pop($('#ck .ck:last-child'))});
+$('#co-add').onclick=()=>{const t=S.tasks[openId];if(!t)return;t.costs=[...(t.costs||[]),{id:uid(),name:'',price:'',qty:1}];put('tasks',t,true);refreshCosts(t,true);renderView();
+ const r=$('#costs').querySelector('.co-row:last-of-type input');if(r){r.focus();pop(r.closest('.co-row'))}};
+$('#costs').addEventListener('input',e=>{const k=e.target.dataset.co,row=e.target.closest('[data-line]'),t=S.tasks[openId];if(!k||!row||!t)return;
+ const l=(t.costs||[]).find(x=>x.id===row.dataset.line);if(!l)return;l[k]=k==='name'?e.target.value:e.target.value.replace(/[^\d.,-]/g,'');
+ refreshCosts(t);saveOpen()});
+$('#costs').addEventListener('focusout',e=>{if(e.target.dataset.co&&dt)saveOpen(true)});
+$('#costs').addEventListener('click',e=>{const b=e.target.closest('[data-cox]'),t=S.tasks[openId];if(!b||!t)return;e.stopPropagation();
+ const i=(t.costs||[]).findIndex(x=>x.id===b.dataset.cox);if(i<0)return;const l=t.costs[i];t.costs.splice(i,1);if(l.name||num(l.price))logT(t,'Removed cost: '+(l.name||'line'));put('tasks',t,true);refreshCosts(t,true);renderView()});
 $('#h-show').addEventListener('change',()=>{try{localStorage.setItem('fb-hist',$('#h-show').checked?'1':'0')}catch(e){}refreshDrawer()});
 try{$('#h-show').checked=localStorage.getItem('fb-hist')!=='0'}catch(e){}
 $('#note-add').addEventListener('submit',e=>{e.preventDefault();const v=$('#note-in').value.trim(),t=S.tasks[openId];if(!v||!t)return;t.notes=[...(t.notes||[]),{id:uid(),t:v,at:Date.now()}];$('#note-in').value='';put('tasks',t);pop($('#notes .note'))});

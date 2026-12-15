@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=9">
+<link rel="stylesheet" href="styles.css?v=10">
 </head>
 <body>
 <div class="app">
@@ -57,6 +57,9 @@
   </div>
   <h3>Description</h3>
   <textarea id="t-desc" data-f="desc" rows="5" placeholder="The brief, links, copy, anything you need to remember"></textarea>
+  <div class="hrow"><h3>Costs <span id="co-n"></span></h3><span class="co-cur" id="co-cur"></span></div>
+  <div class="costs" id="costs"></div>
+  <button type="button" class="add wide co-add" id="co-add"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Add cost line</button>
   <h3>Checklist <span id="ck-n"></span></h3>
   <div class="ckbar" id="ck-bar"><b></b></div>
   <div id="ck"></div>
@@ -143,6 +146,6 @@
 <div id="cmenu" class="cmenu" role="menu" hidden></div>
 <div id="toast" role="status"><span id="toast-t"></span><button id="toast-u" hidden>Undo</button></div>
 
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

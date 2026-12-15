@@ -497,3 +497,37 @@ html.vt-theme::view-transition-new(root){animation-name:vt-in}
 .col.cpress{transform:scale(.985);transition:transform .2s}
 .col.cdrag{position:relative;z-index:6;box-shadow:var(--sh3);border-color:var(--acc);opacity:.96;transition:none}
 body.coldrag,body.coldrag *{cursor:grabbing!important}
+
+/* v10: task costs and campaign calculation */
+.co-cur{font-size:12px;font-weight:600;color:var(--dim);background:var(--s3);border-radius:6px;padding:1px 7px}
+.costs{display:grid;gap:6px}
+.co-h,.co-row{display:grid;grid-template-columns:minmax(0,1fr) 120px 70px 110px 32px;gap:8px;align-items:center}
+.co-h{font-size:12px;color:var(--dim);font-weight:500;padding:0 2px}
+.co-h span:nth-child(n+2){text-align:right}
+.co-row input{min-height:40px;padding:6px 10px;font-size:14px;width:100%}
+.co-row input[data-co=price],.co-row input[data-co=qty]{text-align:right;font-variant-numeric:tabular-nums}
+.co-t{text-align:right;font-variant-numeric:tabular-nums;font-size:14px}
+.co-sum{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:10px 34px 2px 2px;margin-top:2px;font-weight:600}
+.co-sum b{font-size:18px;font-variant-numeric:tabular-nums}
+.co-add{min-height:40px}
+.chip.cost{color:var(--ink)}
+.money{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.mstat.tot b{color:var(--acc)}
+.mstat.over b,.mstat.over .sm2{color:var(--red)}
+.ctab-h{font-size:15px;margin:18px 0 8px}
+table.ctab td.num b{font-weight:700}
+table.ctab .neg{color:var(--red)}
+.cname{border:0;background:none;padding:0;font:inherit;font-weight:600;color:var(--ink);display:inline-flex;align-items:center;gap:8px;cursor:pointer;text-align:left}
+.cname:hover{color:var(--acc)}
+@media(max-width:600px){
+ .co-h{display:none}
+ .co-row{grid-template-columns:1fr 1fr 32px;grid-template-areas:"n n x" "p q q" "t t t";padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--s1)}
+ .co-row input[data-co=name]{grid-area:n}.co-row input[data-co=price]{grid-area:p}.co-row input[data-co=qty]{grid-area:q}.co-row .co-t{grid-area:t}.co-row .icon{grid-area:x}
+ .co-sum{padding-right:2px}
+}
+.co-f{display:block}.co-f small{display:none}
+@media(max-width:600px){
+ .co-f{display:grid;gap:3px}.co-f small{display:block;font-size:12px;color:var(--dim)}
+ .co-row .co-p{grid-area:p}.co-row .co-q{grid-area:q}
+}
+@media(max-width:600px){.co-row .co-f{display:flex!important;flex-direction:column;align-items:stretch;gap:3px;min-width:0}.co-row .co-f small{white-space:nowrap}.co-row .co-f input{width:100%}}
