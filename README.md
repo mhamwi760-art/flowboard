@@ -2,10 +2,12 @@
 
 A simple planner with two parts:
 
-- **Daily tasks** — a day-by-day list with a week strip, times, overdue tasks and one-click "move to today".
+- **Daily tasks** — a board of tall columns: Today, Tomorrow, Later, plus your own categories (add, rename, reorder, delete). Drag cards between them; Today and Tomorrow set the date. A "By day" view shows a week strip with overdue tasks.
 - **Campaigns** — a drag-and-drop board (To do, In progress, In review, Done), a list view, and **Items & payments**: item, supplier, quantity, unit price, total, amount paid and payment status, with totals and budget.
 
 Every task can have a description, priority, due date, assignee, tags, checklist, notes, and images or videos. **Excel report** downloads an .xlsx file with a summary, campaign tasks, items and payments, and daily tasks.
+
+Light, dark, or match-your-device theme (switch at the bottom of the sidebar).
 
 Plain HTML, CSS and JavaScript — no build step.
 

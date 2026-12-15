@@ -3,7 +3,7 @@
    so publishing a new version of the site keeps everyone's data. When the data shape
    changes, bump DATA_VERSION and teach migrate() to convert older data. */
 {
-const DATA_VERSION=2;
+const DATA_VERSION=3;
 
 /* ---------- small helpers ---------- */
 const $=s=>document.querySelector(s);
@@ -55,6 +55,7 @@ const I={
  right:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg>',
  board:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="11" rx="1"/><rect x="17" y="4" width="4" height="7" rx="1"/></svg>',
  list:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>',
+ dots:'<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
  coin:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="13" rx="2"/><circle cx="12" cy="12.5" r="2.5"/><path d="M6 9.5v6M18 9.5v6"/></svg>'
 };
 
@@ -79,6 +80,8 @@ function migrate(d){
  // v1 → v2: tasks get a kind, campaigns get a currency, items are new
  for(const t of Object.values(o.tasks)){if(!t.kind)t.kind='campaign';t.checklist=t.checklist||[];t.media=t.media||[];t.notes=t.notes||[];t.tags=t.tags||[];t.status=t.status||'todo'}
  for(const c of Object.values(o.campaigns))if(!c.currency)c.currency=o.meta.currency||'USD';
+ // v2 → v3: your own daily categories (Today, Tomorrow and Later are built in)
+ o.meta.cats=Array.isArray(o.meta.cats)?o.meta.cats.filter(c=>c&&c.id&&typeof c.name==='string'):[];
  return o;
 }
 const S=migrate(null);
@@ -100,9 +103,34 @@ const used=id=>Object.values(S.tasks).some(x=>(x.media||[]).some(y=>y.id===id));
 function dropFileLater(m){setTimeout(()=>{if(!m.file||used(m.id))return;if(idb)idel('files',m.id).catch(()=>{});const u=blobUrls.get(m.id);if(u){URL.revokeObjectURL(u);blobUrls.delete(m.id)}},10000)}
 
 /* ---------- view state ---------- */
-let ready=false,sec='daily',cur='all',ctab='board',day=today(),q='',pf='',openId=null,editC=null,pickCol=COLS[0];
-try{const v=JSON.parse(localStorage.getItem('ctb-ui')||'{}');sec=v.sec==='camp'?'camp':v.sec==='daily'?'daily':(v.cur?'camp':'daily');cur=v.cur||'all';ctab=['board','list','items'].includes(v.ctab)?v.ctab:(v.view==='list'?'list':'board')}catch(e){}
-const saveUi=()=>{try{localStorage.setItem('ctb-ui',JSON.stringify({sec,cur,ctab}))}catch(e){}};
+let ready=false,sec='daily',cur='all',ctab='board',dview='board',theme='auto',day=today(),q='',pf='',openId=null,editC=null,pickCol=COLS[0],renaming=null;
+try{const v=JSON.parse(localStorage.getItem('ctb-ui')||'{}');sec=v.sec==='camp'?'camp':v.sec==='daily'?'daily':(v.cur?'camp':'daily');cur=v.cur||'all';ctab=['board','list','items'].includes(v.ctab)?v.ctab:(v.view==='list'?'list':'board');dview=v.dview==='day'?'day':'board';theme=['light','dark'].includes(v.theme)?v.theme:'auto'}catch(e){}
+const saveUi=()=>{try{localStorage.setItem('ctb-ui',JSON.stringify({sec,cur,ctab,dview,theme}))}catch(e){}};
+const applyTheme=()=>{if(theme==='auto')document.documentElement.removeAttribute('data-theme');else document.documentElement.dataset.theme=theme;
+ document.querySelectorAll('#theme button').forEach(b=>b.classList.toggle('on',b.dataset.theme===theme))};
+applyTheme();
+
+/* ---------- daily categories: Today, Tomorrow, Later, then your own ---------- */
+const BUILT=[{id:'today',name:'Today',color:'var(--acc)'},{id:'tomorrow',name:'Tomorrow',color:'var(--review)'},{id:'later',name:'Later',color:'var(--todo)'}];
+const userCats=()=>S.meta.cats||(S.meta.cats=[]);
+const allCats=()=>[...BUILT,...userCats()];
+const catOf=id=>allCats().find(c=>c.id===id);
+function bucket(t){
+ if(t.cat&&userCats().some(c=>c.id===t.cat))return t.cat;
+ const d=today();
+ if(t.due&&t.due<=d)return 'today';
+ if(t.due===shift(d,1))return 'tomorrow';
+ return 'later';
+}
+const doneToday=t=>t.status==='done'&&(t.doneAt?dstr(new Date(t.doneAt))===today():t.due===today());
+function setStatus(t,s){t.status=s;t.doneAt=s==='done'?Date.now():null}
+function moveToCat(t,k){
+ const d=today();
+ if(k==='today'){t.cat='';t.due=d}
+ else if(k==='tomorrow'){t.cat='';t.due=shift(d,1)}
+ else if(k==='later'){t.cat='';if(t.due&&t.due<=shift(d,1))t.due=''}
+ else t.cat=k;
+}
 
 /* ---------- selectors ---------- */
 const camp=id=>S.campaigns[id];
@@ -158,7 +186,12 @@ function segPill(){const b=$('#seg button.on'),p=$('#seg-pill');if(!b||!p)return
 function dayName(d){const t=today();return d===t?'Today':d===shift(t,1)?'Tomorrow':d===shift(t,-1)?'Yesterday':pdate(d).toLocaleDateString(undefined,{weekday:'long'})}
 function renderHead(){
  let title,sub,done=0,total=0,extra=[],acts=`<button class="btn ghost" id="x-open">${I.xl}Excel report</button>`,dot='';
- if(sec==='daily'){
+ if(sec==='daily'&&dview==='board'){
+  const t=today(),ts=daily().filter(x=>bucket(x)==='today'&&(x.status!=='done'||doneToday(x)));total=ts.length;done=ts.filter(x=>x.status==='done').length;
+  title='Daily tasks';sub='Today is '+pdate(t).toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})+'.';
+  const od=daily().filter(late).length;if(od)extra.push(`<span class="warn">${od} overdue</span>`);
+  acts+=`<button class="btn" id="new-t">${I.plus}New task</button>`;
+ }else if(sec==='daily'){
   const ts=daily().filter(t=>t.due===day);total=ts.length;done=ts.filter(t=>t.status==='done').length;
   title=dayName(day);sub=pdate(day).toLocaleDateString(undefined,{weekday:'long',year:'numeric',month:'long',day:'numeric'});
   const od=day===today()?daily().filter(t=>t.status!=='done'&&t.due&&t.due<day).length:0;if(od)extra.push(`<span class="warn">${od} overdue</span>`);
@@ -186,9 +219,11 @@ function renderTools(){
  const T=$('#tools');
  if(sec==='daily'){
   toolsKey='daily';const t=today(),open={};for(const x of daily())if(x.status!=='done'&&x.due)open[x.due]=(open[x.due]||0)+1;
-  T.innerHTML=`<div class="days"><button class="icon" data-shift="-7" aria-label="Previous week">${I.left}</button><div class="strip">${weekDays(day).map(d=>{const x=pdate(d);
+  const seg=`<div class="seg" id="seg"><i class="seg-pill" id="seg-pill"></i>${[['board','Board',I.board],['day','By day',I.cal]].map(([k,n,ic])=>`<button data-dv="${k}" class="${dview===k?'on':''}">${ic}${n}</button>`).join('')}</div>`;
+  if(dview==='board'){T.innerHTML=`<p class="hint2">Drag cards between columns. Today and Tomorrow set the date for you.</p>${seg}`;T.style.display='';requestAnimationFrame(segPill);return}
+  T.innerHTML=seg+`<div class="days"><button class="icon" data-shift="-7" aria-label="Previous week">${I.left}</button><div class="strip">${weekDays(day).map(d=>{const x=pdate(d);
    return `<button class="day ${d===day?'on':''} ${d===t?'today':''} ${open[d]?'has':''}" data-day="${d}" aria-label="${esc(x.toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'}))}"><small>${esc(x.toLocaleDateString(undefined,{weekday:'short'}))}</small><b>${x.getDate()}</b><i></i></button>`}).join('')}</div><button class="icon" data-shift="7" aria-label="Next week">${I.right}</button>${day!==t?'<button class="btn ghost sm" data-day="'+t+'">Today</button>':''}</div>`;
-  T.style.display='';return;
+  T.style.display='';requestAnimationFrame(segPill);return;
  }
  const empty=!campList().length&&!campTasks().length;T.style.display=empty?'none':'';
  const key='camp|'+ctab;if(key===toolsKey){segPill();return}toolsKey=key;
@@ -223,14 +258,15 @@ function drow(t,showDate){
 function renderView(){
  if(!ready)return;
  if(drag&&drag.on){heldRender=true;return}
- const key=[sec,cur,ctab,day].join('|'),same=key===ctx;ctx=key;
+ const key=[sec,cur,ctab,day,dview].join('|'),same=key===ctx;ctx=key;
  const before=new Map();
  if(same&&!reduce)V.querySelectorAll('.card[data-t],.drow[data-t]').forEach(e=>{const r=e.getBoundingClientRect();if(r.width)before.set(e.dataset.t,r)});
  const bl=V.querySelector('.board')?.scrollLeft||0,vt=V.scrollTop,ct={};
- V.querySelectorAll('.col').forEach(c=>ct[c.dataset.col]=c.querySelector('.cards').scrollTop);
+ V.querySelectorAll('.col[data-col]').forEach(c=>ct[c.dataset.col]=c.querySelector('.cards').scrollTop);
  const ae=document.activeElement,keepQa=ae&&ae.id==='qa-in',qaVal=keepQa?ae.value:'';
+ const keepCol=ae&&ae.closest&&ae.closest('.cadd')?.dataset.cadd,keepCat=ae&&ae.id==='cat-in',keepVal=ae&&ae.value||'';
 
- if(sec==='daily')V.innerHTML=dailyHtml();
+ if(sec==='daily')V.innerHTML=dview==='board'?dailyBoardHtml():dailyHtml();
  else if(!campList().length&&!campTasks().length){
   V.innerHTML=`<div class="empty"><div><div class="ghostboard"><div><i></i><i></i></div><div><i></i><i></i><i></i></div><div><i></i></div><div><i></i><i></i></div></div>
    <h2>Plan your first campaign</h2><p>Group work into campaigns, move tasks across the board, and track every item you buy and what you’ve paid.</p>
@@ -241,9 +277,12 @@ function renderView(){
  else V.innerHTML=boardHtml();
 
  if(keepQa){const i=$('#qa-in');if(i){i.value=qaVal;i.focus()}}
+ if(keepCol!=null){const i=[...V.querySelectorAll('.cadd')].find(f=>f.dataset.cadd===keepCol)?.querySelector('input');if(i){i.value=keepVal;i.focus({preventScroll:true})}}
+ if(keepCat){const i=$('#cat-in');if(i){i.value=keepVal;i.focus({preventScroll:true})}}
+ if(renaming){const i=$('#cren');if(i&&document.activeElement!==i){i.focus();i.select()}}
  if(same){
   const b=V.querySelector('.board');if(b)b.scrollLeft=bl;V.scrollTop=vt;
-  V.querySelectorAll('.col').forEach(c=>c.querySelector('.cards').scrollTop=ct[c.dataset.col]||0);
+  V.querySelectorAll('.col[data-col]').forEach(c=>c.querySelector('.cards').scrollTop=ct[c.dataset.col]||0);
   if(!reduce)V.querySelectorAll('.card[data-t],.drow[data-t]').forEach(e=>{
    const id=e.dataset.t;if(id===skipPop)return;
    const a=before.get(id);if(!a){pop(e);return}
@@ -265,6 +304,24 @@ function dailyHtml(){
   ${open.length?open.map(x=>drow(x)).join(''):`<div class="dempty">${ts.length?'All done for this day. Nice work.':'Nothing planned yet. Add your first task above.'}</div>`}
   ${done.length?`<div class="dsec"><div>Done<span>${done.length}</span></div></div>${done.map(x=>drow(x)).join('')}`:''}
  </div>`;
+}
+function dcard(t){
+ const b=bucket(t),d=today(),showDate=!!t.due&&!((b==='today'&&t.due===d)||(b==='tomorrow'&&t.due===shift(d,1)));
+ return `<article class="card dcard ${t.status==='done'?'isdone':''}" data-t="${esc(t.id)}" tabindex="0" role="button" aria-label="${esc(t.title||'Untitled task')}">${thumb(t)}
+  <div class="dtop"><button class="tick" data-tick="${esc(t.id)}" aria-label="${t.status==='done'?'Mark not done':'Mark done'}">${I.tick}</button><div class="ct">${esc(t.title||'Untitled task')}</div></div>
+  ${t.desc?`<p class="cd">${esc(t.desc)}</p>`:''}${chips(t,showDate)}</article>`;
+}
+function dailyBoardHtml(){
+ const d=today(),list=daily().filter(t=>t.status!=='done'||doneToday(t));
+ const cols=allCats().map(c=>{
+  const ts=list.filter(t=>bucket(t)===c.id).sort((a,b)=>(a.status==='done')-(b.status==='done')||byOrd(a,b));
+  const own=!BUILT.some(x=>x.id===c.id),open=ts.filter(t=>t.status!=='done').length;
+  const sub=c.id==='today'?fdate(d):c.id==='tomorrow'?fdate(shift(d,1)):'';
+  const title=renaming===c.id?`<input class="cren" id="cren" value="${esc(c.name)}" aria-label="Category name" maxlength="40" autocomplete="off">`:`<span class="cn">${esc(c.name)}</span>`;
+  return `<section class="col tall" data-col="${esc(c.id)}"><div class="ch"><span class="dot" style="background:${own?okCol(c.color):c.color}"></span><div class="cht">${title}${sub?`<small>${esc(sub)}</small>`:''}</div><span class="n">${open}</span>${own?`<button class="icon sm" data-cmenu="${esc(c.id)}" aria-label="Options for ${esc(c.name)}">${I.dots}</button>`:''}</div>
+   <div class="cards">${ts.map(dcard).join('')}<form class="cadd" data-cadd="${esc(c.id)}">${I.plus}<input placeholder="Add a task" aria-label="Add a task to ${esc(c.name)}" autocomplete="off"></form></div></section>`;
+ });
+ return `<div class="board dboard">${cols.join('')}<section class="col addcol"><form id="cat-add"><b>New category</b><span>Group tasks your way: waiting on others, errands, ideas.</span><input id="cat-in" placeholder="Category name" maxlength="40" autocomplete="off" aria-label="New category name"><button class="btn ghost">${I.plus}Add category</button></form></section></div>`;
 }
 function boardHtml(){
  const list=visible();
@@ -333,13 +390,14 @@ function addItem(){
 let drag=null,suppress=false;
 function flip(fn){
  if(reduce){fn();return}
- const els=[...V.querySelectorAll('.card:not(.src),.add')],before=new Map(els.map(e=>[e,e.getBoundingClientRect()]));
+ const els=[...V.querySelectorAll('.card:not(.src),.add,.cadd')],before=new Map(els.map(e=>[e,e.getBoundingClientRect()]));
  fn();
  for(const e of els){const a=before.get(e),b=e.getBoundingClientRect(),dx=a.left-b.left,dy=a.top-b.top;
   if(Math.abs(dx)>.5||Math.abs(dy)>.5)e.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],{duration:240,easing:EASE})}
 }
 V.addEventListener('pointerdown',e=>{
- if(sec!=='camp'||ctab!=='board'||e.button>0||drag)return;
+ const onBoard=(sec==='camp'&&ctab==='board')||(sec==='daily'&&dview==='board');
+ if(!onBoard||e.button>0||drag||e.target.closest('button,input,select,textarea'))return;
  const c=e.target.closest('.card');if(!c)return;
  drag={id:c.dataset.t,el:c,sx:e.clientX,sy:e.clientY,x:e.clientX,y:e.clientY,pid:e.pointerId,on:false,touch:e.pointerType!=='mouse'};
  if(drag.touch){c.classList.add('press');drag.timer=setTimeout(()=>{if(drag&&!drag.on)begin()},260)}
@@ -371,8 +429,8 @@ function begin(){
  d.raf=requestAnimationFrame(tick);move();
 }
 function colAt(x,y){
- const u=document.elementFromPoint(x,y),c=u&&u.closest('.col');if(c)return c;
- for(const c of V.querySelectorAll('.col')){const r=c.getBoundingClientRect();if(x>=r.left&&x<=r.right&&y>=r.top-40&&y<=r.bottom+80)return c}
+ const u=document.elementFromPoint(x,y),c=u&&u.closest('.col[data-col]');if(c)return c;
+ for(const c of V.querySelectorAll('.col[data-col]')){const r=c.getBoundingClientRect();if(x>=r.left&&x<=r.right&&y>=r.top-40&&y<=r.bottom+80)return c}
  return null;
 }
 function move(){
@@ -383,7 +441,7 @@ function move(){
  if(!col)return;col.classList.add('over');
  const list=col.querySelector('.cards'),cards=[...list.querySelectorAll('.card')].filter(c=>c!==d.el);
  let ref=null;for(const c of cards){const r=c.getBoundingClientRect();if(d.y<r.top+r.height/2){ref=c;break}}
- ref=ref||list.querySelector('.add');
+ ref=ref||list.querySelector('.add,.cadd');
  let n=d.ph.nextElementSibling;while(n===d.el)n=n.nextElementSibling;
  if(d.ph.parentNode===list&&n===ref)return;
  flip(()=>list.insertBefore(d.ph,ref));
@@ -416,10 +474,10 @@ function finish(cancel){
   if(col&&t){
    const k=col.dataset.col,ids=[...col.querySelectorAll('.cards>.card,.cards>.ph')].filter(n=>n!==d.el).map(n=>n===d.ph?d.id:n.dataset.t).filter(id=>S.tasks[id]);
    const inOrder=ids.every((id,i)=>!i||ord(S.tasks[ids[i-1]])<ord(S.tasks[id]));
-   const was=t.status,changed=was!==k||!inOrder;
+   const isD=t.kind==='daily',was=isD?bucket(t):t.status,changed=was!==k||!inOrder;
    d.ph.remove();d.el.style.display='';d.el.classList.remove('src');
    if(changed){
-    t.status=k;skipPop=t.id;
+    if(isD)moveToCat(t,k);else t.status=k;skipPop=t.id;
     const dirty=inOrder?[t]:ids.map((id,i)=>{const x=S.tasks[id];if(x.order===(i+1)*1024&&x!==t)return null;x.order=(i+1)*1024;return x}).filter(Boolean);
     if(!dirty.includes(t))dirty.push(t);
     dirty.forEach((x,i)=>put('tasks',x,i<dirty.length-1));
@@ -443,7 +501,7 @@ function buildStat(kind){if(statKind===kind)return;statKind=kind;
 function statPill(){const b=$('#t-status button.on'),p=$('#t-status .pill');if(!b||!p)return;p.style.width=b.offsetWidth+'px';p.style.height=b.offsetHeight+'px';p.style.transform=`translate(${b.offsetLeft}px,${b.offsetTop}px)`}
 function newTask(status){
  const isDaily=sec==='daily',c=!isDaily&&cur!=='all'&&camp(cur)?cur:'';
- const t={id:uid(),kind:isDaily?'daily':'campaign',title:'',desc:'',status:status||'todo',priority:'med',due:isDaily?day:'',time:'',assignee:'',tags:[],campaign:c,checklist:[],media:[],notes:[],created:Date.now(),order:Date.now()};
+ const t={id:uid(),kind:isDaily?'daily':'campaign',title:'',desc:'',status:status||'todo',priority:'med',due:isDaily?(dview==='board'?today():day):'',time:'',assignee:'',tags:[],campaign:c,cat:'',checklist:[],media:[],notes:[],created:Date.now(),order:Date.now()};
  S.tasks[t.id]=t;openTask(t.id);setTimeout(()=>$('#t-title').focus({preventScroll:true}),300);
 }
 const sig={ck:'',m:'',n:''};
@@ -451,7 +509,9 @@ function openTask(id){
  const t=S.tasks[id];if(!t)return;openId=id;sig.ck=sig.m=sig.n='';
  const isDaily=t.kind==='daily';
  buildStat(t.kind);
- $('#t-campaign').hidden=isDaily;$('#t-kind').hidden=!isDaily;
+ $('#t-campaign').hidden=isDaily;$('#t-cat').hidden=!isDaily;
+ $('#t-cat').innerHTML='<option value="">Sort by date (Today, Tomorrow, Later)</option>'+userCats().map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+ $('#t-cat').value=t.cat&&userCats().some(c=>c.id===t.cat)?t.cat:'';
  $('#t-time-w').style.display=isDaily?'':'none';$('#t-due-l').textContent=isDaily?'Date':'Due date';
  $('#t-campaign').innerHTML='<option value="">No campaign</option>'+campList().map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
  $('#t-campaign').value=t.campaign&&camp(t.campaign)?t.campaign:'';
@@ -558,6 +618,45 @@ function loadExample(){
  sec='camp';cur=c.id;saveUi();render();toast('Example campaign added');
 }
 
+/* ---------- daily categories: menu, rename, add, delete ---------- */
+const CM=$('#cmenu');
+function openCatMenu(btn){
+ const id=btn.dataset.cmenu,i=userCats().findIndex(c=>c.id===id);if(i<0)return;
+ if(!CM.hidden&&CM.dataset.id===id){closeCatMenu();return}
+ const n=userCats().length;
+ CM.innerHTML=[['rename','Rename'],i>0&&['left','Move left'],i<n-1&&['right','Move right'],['delete','Delete category']].filter(Boolean)
+  .map(([k,l])=>`<button type="button" data-cm="${k}" data-id="${esc(id)}" class="${k==='delete'?'danger':''}">${l}</button>`).join('');
+ CM.dataset.id=id;CM.hidden=false;
+ const r=btn.getBoundingClientRect(),w=CM.offsetWidth;
+ CM.style.left=Math.max(8,Math.min(innerWidth-w-8,r.right-w))+'px';CM.style.top=(r.bottom+6)+'px';
+ if(!reduce)CM.animate([{opacity:0,transform:'translateY(-4px) scale(.97)'},{opacity:1,transform:'none'}],{duration:180,easing:EASE});
+ CM.querySelector('button').focus();
+}
+function closeCatMenu(){CM.hidden=true;CM.dataset.id=''}
+function catAction(k,id){
+ closeCatMenu();const list=userCats(),i=list.findIndex(c=>c.id===id);if(i<0)return;
+ if(k==='rename'){renaming=id;renderView();return}
+ if(k==='left'||k==='right'){const j=k==='left'?i-1:i+1;[list[i],list[j]]=[list[j],list[i]];save();render();return}
+ if(k==='delete'){
+  const c=list[i],moved=daily().filter(t=>t.cat===id);
+  list.splice(i,1);for(const t of moved)t.cat='';save();render();
+  toast(`Deleted “${c.name}”${moved.length?`, its tasks are back under their dates`:''}`,()=>{userCats().splice(Math.min(i,userCats().length),0,c);for(const t of moved)t.cat=id;save();render()});
+ }
+}
+function finishRename(keep){
+ if(!renaming)return;const c=userCats().find(x=>x.id===renaming),i=$('#cren');
+ if(keep&&c&&i&&i.value.trim())c.name=i.value.trim().slice(0,40);
+ renaming=null;save();render();
+}
+V.addEventListener('keydown',e=>{if(e.target.id!=='cren')return;if(e.key==='Enter'){e.preventDefault();finishRename(true)}else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finishRename(false)}});
+V.addEventListener('focusout',e=>{if(e.target.id==='cren')setTimeout(()=>{if(renaming&&document.activeElement?.id!=='cren')finishRename(true)},0)});
+function addCat(name){
+ const c={id:'c'+uid(),name:name.slice(0,40),color:COLS[(userCats().length+1)%COLS.length]};
+ userCats().push(c);save();render();
+ const b=V.querySelector('.board');if(b&&!reduce)b.scrollTo({left:b.scrollWidth,behavior:'smooth'});
+ toast(`Added “${c.name}”`);
+}
+
 /* ---------- daily actions ---------- */
 function addDaily(title,time){
  const t={id:uid(),kind:'daily',title,desc:'',status:'todo',priority:'med',due:day,time:time||'',assignee:'',tags:[],campaign:'',checklist:[],media:[],notes:[],created:Date.now(),order:Date.now()};
@@ -655,6 +754,7 @@ async function restore(file){
 /* ---------- events ---------- */
 document.addEventListener('click',e=>{
  if(suppress){e.preventDefault();e.stopPropagation();return}
+ if(!CM.hidden&&!e.target.closest('#cmenu,[data-cmenu]'))closeCatMenu();
  const b=e.target.closest('button,[data-t]');if(!b)return;
  if(b.dataset.c!==undefined){const c=b.dataset.c;if(c==='daily'){if(sec!=='daily'){sec='daily';saveUi();render()}}else if(sec!=='camp'||cur!==c){sec='camp';cur=c;saveUi();render();V.scrollTop=0}return}
  if(b.id==='new-c'||b.id==='e-new')return openCamp();
@@ -669,7 +769,11 @@ document.addEventListener('click',e=>{
  if(b.dataset.v){if(ctab!==b.dataset.v){ctab=b.dataset.v;q='';saveUi();render()}return}
  if(b.dataset.day){day=b.dataset.day;render();return}
  if(b.dataset.shift){day=shift(day,+b.dataset.shift);render();return}
- if(b.dataset.tick){const t=S.tasks[b.dataset.tick];if(t){t.status=t.status==='done'?'todo':'done';put('tasks',t)}return}
+ if(b.dataset.tick){const t=S.tasks[b.dataset.tick];if(t){setStatus(t,t.status==='done'?'todo':'done');put('tasks',t)}return}
+ if(b.dataset.dv){if(dview!==b.dataset.dv){dview=b.dataset.dv;if(dview==='day')day=today();saveUi();render()}return}
+ if(b.dataset.theme){theme=b.dataset.theme;saveUi();applyTheme();return}
+ if(b.dataset.cmenu){openCatMenu(b);return}
+ if(b.dataset.cm){catAction(b.dataset.cm,b.dataset.id);return}
  if(b.dataset.today){const t=S.tasks[b.dataset.today];if(t){t.due=today();put('tasks',t)}return}
  if(b.dataset.act==='carry'){const t=today(),od=daily().filter(x=>x.status!=='done'&&x.due&&x.due<t);od.forEach((x,i)=>{x.due=t;put('tasks',x,i<od.length-1)});toast(`Moved ${od.length} task${od.length===1?'':'s'} to today`);return}
  if(b.dataset.sw){pickCol=b.dataset.sw;$('#c-sw').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));return}
@@ -679,7 +783,7 @@ document.addEventListener('click',e=>{
   if(b.hasAttribute('data-ix')){const copy={...i};del('items',i.id);toast(`Deleted “${copy.name||'item'}”`,()=>put('items',copy));return}
  }
  const t=S.tasks[openId];
- if(b.dataset.s&&t){if(t.status!==b.dataset.s){t.status=b.dataset.s;put('tasks',t)}return}
+ if(b.dataset.s&&t){if(t.status!==b.dataset.s){setStatus(t,b.dataset.s);put('tasks',t)}return}
  if(b.dataset.cx!==undefined&&t){t.checklist.splice(+b.dataset.cx,1);put('tasks',t);return}
  if(b.dataset.mo!==undefined&&t){lbList=t.media.filter(m=>okUrl(murl(m)));showLb(lbList.indexOf(t.media[+b.dataset.mo]));return}
  if(b.dataset.mx!==undefined&&t){const i=+b.dataset.mx,m=t.media[i],tid=t.id;t.media.splice(i,1);put('tasks',t);
@@ -689,7 +793,7 @@ document.addEventListener('click',e=>{
  if(b.dataset.t&&!e.target.closest('select'))return openTask(b.dataset.t);
 },true);
 document.addEventListener('keydown',e=>{
- if(e.key==='Escape'){if(dlgDone)return dlgDone(false);if($('#lb').classList.contains('on'))return hideLb();if($('#xm').classList.contains('on'))return closeModal('#xm');if($('#cm').classList.contains('on'))return closeModal('#cm');if(openId)return closeTask()}
+ if(e.key==='Escape'){if(!CM.hidden)return closeCatMenu();if(dlgDone)return dlgDone(false);if($('#lb').classList.contains('on'))return hideLb();if($('#xm').classList.contains('on'))return closeModal('#xm');if($('#cm').classList.contains('on'))return closeModal('#cm');if(openId)return closeTask()}
  if($('#lb').classList.contains('on')){if(e.key==='ArrowLeft')showLb(lbI-1);if(e.key==='ArrowRight')showLb(lbI+1);return}
  if(e.key==='Enter'&&e.target.dataset?.t&&!e.target.closest('tr')){openTask(e.target.dataset.t);return}
  const typing=/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
@@ -711,7 +815,13 @@ addEventListener('resize',()=>{segPill();statPill()});
 document.fonts?.ready.then(()=>{segPill();statPill()});
 
 /* quick add, list status, item editing */
-V.addEventListener('submit',e=>{if(e.target.id!=='qa')return;e.preventDefault();const v=$('#qa-in').value.trim();if(!v)return;addDaily(v,$('#qa-time').value);$('#qa-in').value='';$('#qa-time').value='';$('#qa-in').focus()});
+V.addEventListener('submit',e=>{
+ const f=e.target;
+ if(f.classList.contains('cadd')){e.preventDefault();const i=f.querySelector('input'),v=i.value.trim();if(!v)return;
+  const k=f.dataset.cadd,t={id:uid(),kind:'daily',title:v,desc:'',status:'todo',priority:'med',due:'',time:'',assignee:'',tags:[],campaign:'',cat:'',checklist:[],media:[],notes:[],created:Date.now(),order:Date.now()};
+  moveToCat(t,k);i.value='';put('tasks',t);return}
+ if(f.id==='cat-add'){e.preventDefault();const i=$('#cat-in'),v=i.value.trim();if(!v){i.focus();return}i.value='';addCat(v);return}
+ if(f.id!=='qa')return;e.preventDefault();const v=$('#qa-in').value.trim();if(!v)return;addDaily(v,$('#qa-time').value);$('#qa-in').value='';$('#qa-time').value='';$('#qa-in').focus()});
 V.addEventListener('change',e=>{const id=e.target.dataset.st,t=S.tasks[id];if(t){t.status=e.target.value;put('tasks',t)}});
 V.addEventListener('input',e=>{const k=e.target.dataset.k,tr=e.target.closest('tr[data-item]');if(!k||!tr)return;const i=S.items[tr.dataset.item];if(!i)return;
  i[k]=['qty','price','paid'].includes(k)?(e.target.value===''?'':num(e.target.value)):e.target.value;put('items',i,true);refreshMoney(tr)});
@@ -724,7 +834,7 @@ $('#drawer').addEventListener('input',e=>{const f=e.target.dataset.f,t=S.tasks[o
  else if(e.target.dataset.ci!==undefined){const x=t.checklist[+e.target.dataset.ci];if(x){x.t=e.target.value;sig.ck=JSON.stringify(t.checklist);saveOpen()}}
 });
 $('#drawer').addEventListener('change',e=>{const f=e.target.dataset.f,t=S.tasks[openId];if(!t)return;
- if(f==='priority'||f==='due'||f==='campaign'||f==='time'){let v=e.target.value;if(f==='due'&&t.kind==='daily'&&!v){v=t.due||day;e.target.value=v}t[f]=v;put('tasks',t)}
+ if(f==='priority'||f==='due'||f==='campaign'||f==='time'||f==='cat'){t[f]=e.target.value;put('tasks',t)}
  else if(e.target.type==='checkbox'&&e.target.dataset.i!==undefined){const x=t.checklist[+e.target.dataset.i];if(x){x.done=e.target.checked;e.target.closest('.ck').classList.toggle('dn',x.done);sig.ck=JSON.stringify(t.checklist);put('tasks',t)}}
  else if(e.target.id==='file'){addFiles([...e.target.files]);e.target.value=''}
 });
