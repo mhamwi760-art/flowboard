@@ -4,33 +4,33 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Flowboard</title>
-<meta name="claude:search" content="Flowboard is a task manager for running campaigns. Create campaigns, add tasks to a board with To do, In progress, In review and Done columns, drag cards to reorder them or change status, and open any task to write a description, set priority, due date and assignee, tick off a checklist, attach images and videos, and post notes. Clean white interface with a blue accent and a matching dark mode, like a Kanban board or project tracker.">
+<meta name="description" content="Flowboard: daily tasks and campaign planning with a drag-and-drop board, items and payments, and Excel reports.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=4">
 </head>
 <body>
 <div class="app">
  <aside id="side">
   <div class="brand"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="30" rx="9" fill="var(--acc)"/><rect x="7" y="8" width="16" height="3.2" rx="1.6" fill="var(--on-acc)"/><rect x="7" y="13.4" width="11" height="3.2" rx="1.6" fill="var(--on-acc)" opacity=".8"/><rect x="7" y="18.8" width="6" height="3.2" rx="1.6" fill="var(--on-acc)" opacity=".6"/></svg><span>Flowboard</span></div>
   <div id="nav"></div>
-  <div class="sync" id="sync"><i></i><span>Connecting…</span></div>
+  <div class="foot" id="foot">
+   <div class="sync"><i></i><span id="sync-t">Loading…</span></div>
+   <div class="fbtns"><button class="btn ghost sm" id="backup">Backup</button><button class="btn ghost sm" id="restore">Restore</button></div>
+   <input type="file" id="restore-file" accept="application/json,.json" hidden>
+  </div>
  </aside>
  <main>
   <header class="top">
    <div class="tt">
-    <h1 id="h1">All tasks</h1>
+    <h1 id="h1">Today</h1>
     <p class="sub" id="sub"></p>
     <div class="prog" id="prog"><span class="bar" id="bar"><b id="bar-b"></b></span><span id="prog-t"></span></div>
    </div>
    <div class="acts" id="acts"></div>
   </header>
-  <div class="tools" id="tools">
-   <div class="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" placeholder="Search tasks, tags, people" aria-label="Search tasks"></div>
-   <select id="pf" aria-label="Filter by priority"><option value="">All priorities</option><option value="urgent">Urgent</option><option value="high">High</option><option value="med">Medium</option><option value="low">Low</option></select>
-   <div class="seg" id="seg"><i class="seg-pill" id="seg-pill"></i><button id="v-board" data-v="board">Board</button><button id="v-list" data-v="list">List</button></div>
-  </div>
+  <div class="tools" id="tools"></div>
   <div id="view"><div class="empty"><div><div class="spin"></div><p>Loading your board…</p></div></div></div>
  </main>
 </div>
@@ -39,6 +39,7 @@
 <section id="drawer" aria-label="Task details" aria-hidden="true">
  <div class="dh">
   <select id="t-campaign" data-f="campaign" aria-label="Campaign"></select>
+  <span class="kind" id="t-kind">Daily task</span>
   <span class="sp"></span>
   <button class="icon" id="t-del" title="Delete task" aria-label="Delete task"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
   <button class="icon" id="t-close" title="Close" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -48,12 +49,13 @@
   <div class="stat" id="t-status" role="group" aria-label="Status"></div>
   <div class="fields">
    <label>Priority<select id="t-priority" data-f="priority"><option value="low">Low</option><option value="med">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
-   <label>Due date<input type="date" id="t-due" data-f="due"></label>
+   <label><span id="t-due-l">Due date</span><input type="date" id="t-due" data-f="due"></label>
+   <label id="t-time-w">Time<input type="time" id="t-time" data-f="time"></label>
    <label>Assignee<input id="t-assignee" data-f="assignee" placeholder="Who’s on it?" autocomplete="off"></label>
    <label>Tags<input id="t-tags" data-f="tags" placeholder="design, social" autocomplete="off"></label>
   </div>
   <h3>Description</h3>
-  <textarea id="t-desc" data-f="desc" rows="5" placeholder="The brief, links, copy, anything the team needs to know"></textarea>
+  <textarea id="t-desc" data-f="desc" rows="5" placeholder="The brief, links, copy, anything you need to remember"></textarea>
   <h3>Checklist <span id="ck-n"></span></h3>
   <div class="ckbar" id="ck-bar"><b></b></div>
   <div id="ck"></div>
@@ -61,7 +63,7 @@
   <h3>Images &amp; videos <span id="m-n"></span></h3>
   <label class="drop" id="drop"><input type="file" id="file" accept="image/*,video/*" multiple hidden>
    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></svg>
-   <span id="drop-t">Drop files here or <u>browse</u></span><small id="drop-s">Images and videos, up to 32 MB each</small></label>
+   <span>Drop files here or <u>browse</u></span><small>Images and videos, saved in this browser</small></label>
   <div class="media" id="media"></div>
   <h3>Notes <span id="n-n"></span></h3>
   <form class="notef" id="note-add"><textarea id="note-in" rows="2" placeholder="Post an update, feedback or a decision"></textarea><button class="btn ghost">Post note</button></form>
@@ -77,9 +79,33 @@
   <label>Description<textarea id="c-desc" rows="3" placeholder="What is this campaign for?"></textarea></label>
   <label>Goal<input id="c-goal" placeholder="2,000 sign-ups by launch day" autocomplete="off"></label>
   <div class="two"><label>Starts<input type="date" id="c-start"></label><label>Ends<input type="date" id="c-end"></label></div>
+  <div class="two"><label>Budget<input type="number" id="c-budget" min="0" step="any" inputmode="decimal" placeholder="Optional"></label><label>Currency<select id="c-cur"></select></label></div>
   <div><div class="lbl">Colour</div><div class="sw" id="c-sw"></div></div>
   <div class="mfa"><button type="button" class="btn danger" id="c-del">Delete</button><button type="button" class="btn ghost" id="c-cancel">Cancel</button><button class="btn" id="c-save">Create campaign</button></div>
  </form>
+</div>
+
+<div class="modal" id="xm" aria-hidden="true">
+ <form class="mf" id="xf">
+  <h2>Excel report</h2>
+  <p class="mut">Download an .xlsx file you can open in Excel, Google Sheets or Numbers.</p>
+  <fieldset class="checks">
+   <legend>Include</legend>
+   <label class="chk"><input type="checkbox" id="x-tasks" checked><span>Campaign tasks</span></label>
+   <label class="chk"><input type="checkbox" id="x-items" checked><span>Items &amp; payments</span></label>
+   <label class="chk"><input type="checkbox" id="x-daily" checked><span>Daily tasks</span></label>
+  </fieldset>
+  <div class="two"><label>Campaign<select id="x-camp"></select></label><label>Daily tasks from<select id="x-range"><option value="week">This week</option><option value="month">This month</option><option value="all">All dates</option></select></label></div>
+  <div class="mfa"><button type="button" class="btn ghost" id="x-cancel">Cancel</button><button class="btn" id="x-go">Download Excel file</button></div>
+ </form>
+</div>
+
+<div class="modal" id="dlg" aria-hidden="true">
+ <div class="mf">
+  <h2 id="dlg-h"></h2>
+  <p class="mut" id="dlg-t"></p>
+  <div class="mfa"><button type="button" class="btn ghost" id="dlg-no">Cancel</button><button type="button" class="btn" id="dlg-ok">OK</button></div>
+ </div>
 </div>
 
 <div id="lb" role="dialog" aria-label="Media viewer" aria-hidden="true">
@@ -92,6 +118,6 @@
 
 <div id="toast" role="status"><span id="toast-t"></span><button id="toast-u" hidden>Undo</button></div>
 
-<script src="app.js"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
