@@ -17,6 +17,7 @@ Data is saved in the browser's own database (IndexedDB, named `flowboard`), not 
 
 - Each browser and device has its own copy.
 - Use **Backup** in the sidebar regularly. It downloads a `.json` file with everything, including images and videos.
+- **Sync** (sidebar) keeps every device in step through a private GitHub repository (`flowboard.json` plus `files/` for images and videos). Each device connects once with a fine-grained token limited to that repository (Contents: read and write). Changes merge record by record, so edits on two devices are both kept.
 - **Restore** adds a backup's contents back in. Items in both are replaced by the backup's version; nothing else is removed.
 - Clearing the browser's site data deletes the saved copy, so keep backups.
 

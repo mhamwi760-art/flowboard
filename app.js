@@ -89,6 +89,7 @@ const S=migrate(null);
 let saveT=null;
 function save(){clearTimeout(saveT);saveT=setTimeout(flushSave,250)}
 function flushSave(){clearTimeout(saveT);saveT=null;const snap=JSON.parse(JSON.stringify(S));
+ if(typeof applying!=='undefined'&&!applying)syncSoon(2500);
  if(idb)iset('state','main',snap).catch(e=>toast('Could not save: '+(e?.message||'storage error')));
  else try{localStorage.setItem('fb-state',JSON.stringify(snap))}catch(e){toast('This browser is out of space — make a backup')}}
 addEventListener('visibilitychange',()=>{if(document.hidden&&saveT)flushSave()});
@@ -101,7 +102,7 @@ const blobUrls=new Map();
 const murl=m=>m.file?(blobUrls.get(m.id)||''):m.url;
 const readURL=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(f)});
 const used=id=>Object.values(S.tasks).some(x=>(x.media||[]).some(y=>y.id===id));
-function dropFileLater(m){setTimeout(()=>{if(!m.file||used(m.id))return;if(idb)idel('files',m.id).catch(()=>{});const u=blobUrls.get(m.id);if(u){URL.revokeObjectURL(u);blobUrls.delete(m.id)}},10000)}
+function dropFileLater(m){setTimeout(()=>{if(!m.file||used(m.id))return;if(idb&&!cfgOk())idel('files',m.id).catch(()=>{});const u=blobUrls.get(m.id);if(u){URL.revokeObjectURL(u);blobUrls.delete(m.id)}},10000)}
 
 /* ---------- view state ---------- */
 let ready=false,sec='daily',cur='all',ctab='board',dview='board',theme='auto',day=today(),q='',pf='',openId=null,editC=null,pickCol=COLS[0],renaming=null;
@@ -191,6 +192,12 @@ function render(){
  renderNav();renderHead();renderTools();renderView();if(openId)refreshDrawer();
 }
 function ago(ms){const d=Math.floor((Date.now()-ms)/864e5);return d<=0?'today':d===1?'yesterday':d+' days ago'}
+function renderNavFoot(){
+ const has=Object.keys(S.tasks).length+Object.keys(S.items).length>0,lb=S.meta.lastBackup,synced=typeof cfgOk==='function'&&cfgOk(),stale=!synced&&has&&(!lb||Date.now()-lb>7*864e5);
+ $('#sync-t').innerHTML=syncLine()+'<br>'+(lb?`Last backup ${esc(ago(lb))}`:'No backup yet');
+ $('#sync-t').classList.toggle('warn',stale);
+ $('#foot').classList.toggle('synced',synced&&!syncErr);
+}
 function renderNav(){
  const all=campTasks(),t=today(),dOpen=daily().filter(x=>x.status!=='done'&&x.due&&x.due<=t).length;
  const item=(id,name,icon,count,list)=>{const on=(id==='daily'&&sec==='daily')||(sec==='camp'&&cur===id),d=list?list.filter(x=>x.status==='done').length:0,col=icon.startsWith('#');
@@ -199,9 +206,7 @@ function renderNav(){
   `<div class="sec"><span>Campaigns</span><button class="icon sm" id="new-c" title="New campaign" aria-label="New campaign">${I.plus}</button></div>`+
   item('all','All campaigns',I.all,all.length)+
   campList().map(c=>{const l=all.filter(x=>x.campaign===c.id);return item(c.id,c.name,c.color||COLS[0],l.length,l)}).join('');
- const has=Object.keys(S.tasks).length+Object.keys(S.items).length>0,lb=S.meta.lastBackup,stale=has&&(!lb||Date.now()-lb>7*864e5);
- $('#sync-t').innerHTML=(idb?'Saved in this browser':'<span class="warn">Storage blocked — make a backup</span>')+'<br>'+(lb?`Last backup ${esc(ago(lb))}`:'No backup yet');
- $('#sync-t').classList.toggle('warn',stale);
+ renderNavFoot();
 }
 function segPill(){const b=$('#seg button.on'),p=$('#seg-pill');if(!b||!p)return;p.style.width=b.offsetWidth+'px';p.style.transform=`translateX(${b.offsetLeft}px)`}
 function dayName(d){const t=today();return d===t?'Today':d===shift(t,1)?'Tomorrow':d===shift(t,-1)?'Yesterday':pdate(d).toLocaleDateString(undefined,{weekday:'long'})}
@@ -581,7 +586,7 @@ async function addFiles(files){
   if(!/^(image|video)\//.test(f.type)){toast(`${f.name} isn’t an image or video`);continue}
   const type=f.type.startsWith('video')?'video':'image',tok={};uploading.add(tok);refreshDrawer();
   try{let m;
-   if(idb){const fid=uid();await iset('files',fid,f);blobUrls.set(fid,URL.createObjectURL(f));m={id:fid,file:true,type,name:f.name,size:f.size}}
+   if(idb){const fid=uid();await iset('files',fid,f);blobUrls.set(fid,URL.createObjectURL(f));m={id:fid,file:true,type,name:f.name,size:f.size,mime:f.type}}
    else{if(f.size>4e6)throw new Error(`${f.name} is over 4 MB`);m={id:uid(),url:await readURL(f),type,name:f.name}}
    uploading.delete(tok);
    const t=S.tasks[id];if(t){t.media=[...(t.media||[]),m];put('tasks',t);if(openId===id)pop($('#media .mi:last-of-type'))}
@@ -664,7 +669,7 @@ function catAction(k,id){
  if(k==='left'||k==='right'){const j=k==='left'?i-1:i+1;[list[i],list[j]]=[list[j],list[i]];save();render();return}
  if(k==='delete'){
   const c=list[i],moved=daily().filter(t=>t.cat===id);
-  list.splice(i,1);for(const t of moved)t.cat='';save();render();
+  list.splice(i,1);for(const t of moved){t.cat='';t.updated=Date.now()}save();render();
   toast(`Deleted “${c.name}”${moved.length?`, its tasks are back under their dates`:''}`,()=>{userCats().splice(Math.min(i,userCats().length),0,c);for(const t of moved)t.cat=id;save();render()});
  }
 }
@@ -776,6 +781,186 @@ async function restore(file){
  }catch(e){toast('Restore failed: '+(e?.message||'unknown error'))}
 }
 
+/* ---------- sync across devices: a private GitHub repository ----------
+   The repo holds flowboard.json (tasks, campaigns, items, categories) and files/<id>
+   for images and videos. Each device keeps its full copy in IndexedDB and merges
+   changes record by record against the last version it synced ("syncbase"). */
+const GH='https://api.github.com',SYNC_FILE='flowboard.json',MAX_UP=25e6;
+let cfg=null;try{cfg=JSON.parse(localStorage.getItem('fb-sync')||'null')}catch(e){}
+const cfgOk=()=>!!(cfg&&cfg.repo&&cfg.token&&idb);
+var applying=false;let syncing=false,again=false,syncT=null,lastSync=0,syncErr='',skippedBig=new Set();
+function syncSoon(ms){if(!cfgOk()||!ready)return;clearTimeout(syncT);syncT=setTimeout(runSync,ms??3000)}
+class GhErr extends Error{constructor(m,s){super(m);this.status=s}}
+async function gh(path,o={}){
+ let r;
+ try{r=await fetch(GH+'/repos/'+cfg.repo+path,{method:o.method||'GET',cache:'no-store',body:o.body?JSON.stringify(o.body):undefined,
+  headers:{Authorization:'Bearer '+cfg.token,Accept:o.raw?'application/vnd.github.raw':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',...(o.body?{'Content-Type':'application/json'}:{})}})}
+ catch(e){throw new GhErr('offline',0)}
+ if(r.status===401)throw new GhErr('The token was not accepted. It may have expired: open Sync and paste a new one.',401);
+ if(r.status===403&&r.headers.get('x-ratelimit-remaining')==='0')throw new GhErr('GitHub asked Flowboard to slow down. It will try again shortly.',429);
+ if(r.status===403||(r.status===404&&o.need))throw new GhErr('This token can’t reach '+cfg.repo+'. Check the repository name, and that the token has Contents: Read and write for it.',r.status);
+ return r;
+}
+const b64e=s=>{const b=new TextEncoder().encode(s);let o='';for(let i=0;i<b.length;i+=0x8000)o+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000));return btoa(o)};
+const b64d=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g,'')),c=>c.charCodeAt(0)));
+const blob64=b=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]||'');r.onerror=()=>no(r.error);r.readAsDataURL(b)});
+async function readRemote(){
+ const r=await gh('/contents/'+SYNC_FILE);
+ if(r.status===404)return{sha:null,data:null};
+ if(!r.ok)throw new GhErr('GitHub error '+r.status,r.status);
+ const j=await r.json();let text;
+ if(j.encoding==='base64'&&j.content)text=b64d(j.content);
+ else{const x=await gh('/contents/'+SYNC_FILE,{raw:true});if(!x.ok)throw new GhErr('GitHub error '+x.status,x.status);text=await x.text()}
+ let data=null;try{data=JSON.parse(text)}catch(e){throw new GhErr('The synced file on GitHub is damaged, so Flowboard left it alone.',0)}
+ return{sha:j.sha,data};
+}
+async function writeRemote(m,sha){
+ const doc={app:'flowboard',v:DATA_VERSION,saved:new Date().toISOString(),state:{campaigns:m.campaigns,tasks:m.tasks,items:m.items,meta:{cats:m.cats}}};
+ const r=await gh('/contents/'+SYNC_FILE,{method:'PUT',body:{message:'Sync '+new Date().toISOString().slice(0,16).replace('T',' '),content:b64e(JSON.stringify(doc,null,1)),...(sha?{sha}:{})}});
+ if(r.status===409||r.status===422)return false; // someone else saved first: merge again
+ if(!r.ok)throw new GhErr('GitHub error '+r.status,r.status);
+ return true;
+}
+const J=x=>x===undefined?undefined:JSON.stringify(x);
+function snapLocal(){
+ const c=JSON.parse(JSON.stringify({tasks:S.tasks,campaigns:S.campaigns,items:S.items}));
+ for(const [id,t] of Object.entries(c.tasks))if(id===openId&&!String(t.title||'').trim())delete c.tasks[id]; // a task still being created
+ c.cats=JSON.parse(JSON.stringify(S.meta.cats||[]));return c;
+}
+function unionBy(a=[],b=[],key,base=[]){
+ const gone=new Set(base.map(key)),seen=new Map();
+ const inA=new Set(a.map(key)),inB=new Set(b.map(key));
+ for(const x of [...a,...b]){const k=key(x);if(gone.has(k)&&!(inA.has(k)&&inB.has(k)))continue;if(!seen.has(k))seen.set(k,x)}
+ return [...seen.values()];
+}
+function mergeCol(b={},l={},r={},kind){
+ const out={};
+ for(const id of new Set([...Object.keys(b),...Object.keys(l),...Object.keys(r)])){
+  const bj=J(b[id]),lc=J(l[id])!==bj,rc=J(r[id])!==bj;let v;
+  if(!lc)v=r[id];else if(!rc)v=l[id];
+  else if(l[id]===undefined)v=r[id];else if(r[id]===undefined)v=l[id];
+  else{ // changed on both devices: keep the newer one, but never lose a comment or history line
+   const L=l[id],R=r[id];v=JSON.parse(JSON.stringify((R.updated||0)>(L.updated||0)?R:L));
+   if(kind==='tasks'){const B=b[id]||{};
+    v.notes=unionBy(L.notes,R.notes,n=>n.id,B.notes).sort((x,y)=>x.at-y.at);
+    v.log=unionBy(L.log,R.log,n=>n.at+'|'+n.t).sort((x,y)=>x.at-y.at)}
+  }
+  if(v!==undefined)out[id]=v;
+ }
+ return out;
+}
+function merge3(b,l,r){
+ const bc=J(b.cats||[]),cats=J(l.cats)!==bc?l.cats:r.cats;
+ return{tasks:mergeCol(b.tasks,l.tasks,r.tasks,'tasks'),campaigns:mergeCol(b.campaigns,l.campaigns,r.campaigns),items:mergeCol(b.items,l.items,r.items),cats:cats||[]};
+}
+function applyMerged(m,snap){ // only touch records the user hasn't changed while this sync was running
+ let changed=false;
+ for(const k of ['tasks','campaigns','items'])for(const id of new Set([...Object.keys(S[k]),...Object.keys(m[k])])){
+  if(J(S[k][id])!==J(snap[k][id])){again=true;continue}
+  if(J(m[k][id])===J(S[k][id]))continue;
+  if(m[k][id]===undefined)delete S[k][id];else S[k][id]=m[k][id];changed=true;
+ }
+ if(J(S.meta.cats||[])===J(snap.cats)&&J(m.cats)!==J(snap.cats)){S.meta.cats=m.cats;changed=true}
+ if(!changed)return;
+ applying=true;flushSave();applying=false;render();
+ if(openId){if(!S.tasks[openId])hideDrawer();else{const t=S.tasks[openId],ae=document.activeElement;
+  if(ae!==$('#t-title')){$('#t-title').value=t.title||'';fit()}if(ae!==$('#t-desc'))$('#t-desc').value=t.desc||'';refreshDrawer()}}
+}
+const extType=n=>{const e=String(n||'').split('.').pop().toLowerCase();return({jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',heic:'image/heic',svg:'image/svg+xml',mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm',m4v:'video/mp4'})[e]||''};
+async function syncFiles(m){
+ const refs=new Map();for(const t of Object.values(m.tasks))for(const x of t.media||[])if(x.file&&x.id)refs.set(x.id,x);
+ let known;try{known=new Set((await iget('state','syncfiles'))||[])}catch(e){known=new Set()}
+ const need=[...refs.keys()].filter(id=>!known.has(id)||!blobUrls.has(id));if(!need.length)return;
+ let remote=new Set();
+ const r=await gh('/contents/files');
+ if(r.ok){const j=await r.json();if(Array.isArray(j))remote=new Set(j.map(f=>f.name))}else if(r.status!==404)throw new GhErr('GitHub error '+r.status,r.status);
+ let got=0;
+ for(const id of need){const x=refs.get(id);
+  if(remote.has(id)){known.add(id);
+   if(!blobUrls.has(id)){const d=await gh('/contents/files/'+encodeURIComponent(id),{raw:true});
+    if(d.ok){const raw=await d.blob(),blob=new Blob([raw],{type:x.mime||extType(x.name)||(x.type==='video'?'video/mp4':'image/jpeg')});
+     await iset('files',id,blob);blobUrls.set(id,URL.createObjectURL(blob));got++}}}
+  else if(blobUrls.has(id)){
+   const blob=await iget('files',id);if(!(blob instanceof Blob))continue;
+   if(blob.size>MAX_UP){if(!skippedBig.has(id)){skippedBig.add(id);toast(`“${x.name||'A file'}” is over 25 MB, so it stays on this device only`)}continue}
+   const u=await gh('/contents/files/'+encodeURIComponent(id),{method:'PUT',body:{message:'Add file '+(x.name||id),content:await blob64(blob)}});
+   if(u.ok||u.status===422)known.add(id);
+  }}
+ await iset('state','syncfiles',[...known]);
+ if(got){sig.m='';renderView();if(openId)refreshDrawer()}
+}
+async function runSync(){
+ if(!cfgOk()||!ready)return;
+ if(syncing){again=true;return}
+ syncing=true;syncErr='';renderSync();
+ try{
+  let done=false;
+  for(let i=0;i<4&&!done;i++){
+   const rem=await readRemote();
+   if(rem.data&&(rem.data.v||0)>DATA_VERSION)throw new GhErr('Another device has a newer version of Flowboard. Reload this page to update it.',0);
+   const base=(await iget('state','syncbase'))||{tasks:{},campaigns:{},items:{},cats:[]};
+   const snap=snapLocal(),rs=rem.data?migrate(rem.data.state):null;
+   const remote=rs?{tasks:rs.tasks,campaigns:rs.campaigns,items:rs.items,cats:rs.meta.cats||[]}:{tasks:{},campaigns:{},items:{},cats:[]};
+   const m=merge3(base,snap,remote);
+   applyMerged(m,snap);
+   await syncFiles(m);
+   if(!rem.sha||J(m)!==J(remote)){if(!await writeRemote(m,rem.sha))continue}
+   await iset('state','syncbase',m);done=true;
+  }
+  if(!done)throw new GhErr('Another device kept saving at the same moment. Flowboard will try again shortly.',0);
+  lastSync=Date.now();
+ }catch(e){syncErr=e&&e.status===0&&e.message==='offline'?'offline':(e?.message||'Sync failed');if(syncErr!=='offline')console.warn('Flowboard sync:',e)}
+ syncing=false;renderSync();
+ if(again){again=false;syncSoon(1500)}
+}
+function agoShort(ms){const s=(Date.now()-ms)/1000;return s<60?'just now':s<3600?Math.floor(s/60)+' min ago':s<86400?Math.floor(s/3600)+' h ago':ago(ms)}
+function renderSync(){
+ const el=$('#sync-t');if(!el)return;renderNavFoot();
+ if($('#sm').classList.contains('on'))fillSync();
+}
+function syncLine(){
+ if(!cfgOk())return idb?'Saved in this browser':'<span class="warn">Storage blocked — make a backup</span>';
+ if(syncing)return '<span class="sy">Syncing…</span>';
+ if(syncErr==='offline')return '<span class="warn">Offline — will sync later</span>';
+ if(syncErr)return '<span class="warn">Sync problem — open Sync</span>';
+ return lastSync?'Synced '+agoShort(lastSync):'Sync on';
+}
+function fillSync(){
+ const on=!!(cfg&&cfg.repo&&cfg.token);
+ $('#s-on').hidden=!on;$('#s-off').hidden=on;$('#s-go').hidden=on;$('#s-now').hidden=!on;$('#s-off-btn').hidden=!on;
+ if(on){$('#s-state').textContent=syncing?'Syncing…':syncErr&&syncErr!=='offline'?'Not synced':'Connected to '+cfg.repo;
+  $('#s-detail').textContent=syncErr==='offline'?'You’re offline. Changes are saved here and will sync when you’re back online.':lastSync?'Last synced '+agoShort(lastSync)+'.':'Waiting for the first sync.';
+  $('#s-on').classList.toggle('bad',!!syncErr&&syncErr!=='offline')}
+ const err=syncErr&&syncErr!=='offline'?syncErr:'';$('#s-err').hidden=!err;$('#s-err').textContent=err;
+}
+function openSync(){fillSync();openModal('#sm');if(!cfg)setTimeout(()=>$('#s-token').focus(),60)}
+$('#sf').addEventListener('submit',async e=>{e.preventDefault();
+ const repo=$('#s-repo').value.trim().replace(/^https?:\/\/github\.com\//,'').replace(/\.git$/,'').replace(/\/+$/,''),token=$('#s-token').value.trim();
+ if(!/^[\w.-]+\/[\w.-]+$/.test(repo)){syncErr='Enter the repository as owner/name, for example mhamwi760-art/flowboard-data.';fillSync();return}
+ if(!token){$('#s-token').focus();return}
+ cfg={repo,token};const b=$('#s-go');b.disabled=true;b.textContent='Connecting…';
+ try{const r=await gh('',{need:true});if(!r.ok)throw new GhErr('GitHub error '+r.status,r.status);
+  localStorage.setItem('fb-sync',JSON.stringify(cfg));$('#s-token').value='';
+  await iset('state','syncbase',{tasks:{},campaigns:{},items:{},cats:[]}); // first sync from this device: combine both sides
+  syncErr='';fillSync();await runSync();if(!syncErr)toast('Sync is on for this device')}
+ catch(err){cfg=null;syncErr=err?.message==='offline'?'You’re offline. Connect to the internet and try again.':(err?.message||'Could not connect');fillSync()}
+ b.disabled=false;b.textContent='Connect';renderSync();
+});
+$('#s-now').onclick=()=>runSync();
+$('#s-close').onclick=()=>closeModal('#sm');
+$('#sm').addEventListener('click',e=>{if(e.target.id==='sm')closeModal('#sm')});
+$('#s-off-btn').onclick=async()=>{
+ if(!await ask('Turn off sync on this device?','Your data stays on this device and on GitHub. Other devices keep syncing. You can connect again any time.','Turn off'))return;
+ cfg=null;lastSync=0;syncErr='';try{localStorage.removeItem('fb-sync')}catch(e){}
+ if(idb){idel('state','syncbase').catch(()=>{});idel('state','syncfiles').catch(()=>{})}
+ fillSync();renderSync();toast('Sync turned off on this device');
+};
+setInterval(()=>{if(!document.hidden)syncSoon(0)},90000);
+setInterval(()=>{if(cfgOk()&&lastSync&&!syncing)renderNavFoot()},30000);
+addEventListener('online',()=>syncSoon(0));
+addEventListener('focus',()=>syncSoon(800));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncSoon(500)});
+
 /* ---------- events ---------- */
 document.addEventListener('click',e=>{
  if(suppress){e.preventDefault();e.stopPropagation();return}
@@ -789,6 +974,7 @@ document.addEventListener('click',e=>{
  if(b.id==='x-open')return openExport();
  if(b.id==='add-item'||b.id==='add-item2'||b.id==='add-item3')return addItem();
  if(b.id==='backup')return backup();
+ if(b.id==='sync-open')return openSync();
  if(b.id==='restore')return $('#restore-file').click();
  if(b.dataset.add)return newTask(b.dataset.add);
  if(b.dataset.dadd)return newTask('todo',b.dataset.dadd);
@@ -819,7 +1005,7 @@ document.addEventListener('click',e=>{
  if(b.dataset.t&&!e.target.closest('select'))return openTask(b.dataset.t);
 },true);
 document.addEventListener('keydown',e=>{
- if(e.key==='Escape'){if(!CM.hidden)return closeCatMenu();if(dlgDone)return dlgDone(false);if($('#lb').classList.contains('on'))return hideLb();if($('#xm').classList.contains('on'))return closeModal('#xm');if($('#cm').classList.contains('on'))return closeModal('#cm');if(openId)return closeTask()}
+ if(e.key==='Escape'){if(!CM.hidden)return closeCatMenu();if(dlgDone)return dlgDone(false);if($('#lb').classList.contains('on'))return hideLb();if($('#xm').classList.contains('on'))return closeModal('#xm');if($('#sm').classList.contains('on'))return closeModal('#sm');if($('#cm').classList.contains('on'))return closeModal('#cm');if(openId)return closeTask()}
  if($('#lb').classList.contains('on')){if(e.key==='ArrowLeft')showLb(lbI-1);if(e.key==='ArrowRight')showLb(lbI+1);return}
  if(e.key==='Enter'&&e.target.dataset?.t&&!e.target.closest('tr')){openTask(e.target.dataset.t);return}
  const typing=/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
@@ -891,6 +1077,7 @@ drop.addEventListener('drop',e=>{if(!e.dataTransfer.files.length)return;e.preven
  if(idb&&loaded&&raw)for(const id of [...blobUrls.keys()])if(!used(id)){idel('files',id).catch(()=>{});URL.revokeObjectURL(blobUrls.get(id));blobUrls.delete(id)}
  try{navigator.storage?.persist?.()}catch(e){}
  ready=true;render();
+ if(cfgOk())syncSoon(0);
  if(imported)toast('Your existing tasks were moved to the new storage');
  if(!idb)toast('This browser blocks storage, so make backups often');
 })();
