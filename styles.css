@@ -490,3 +490,10 @@ html.vt-theme::view-transition-new(root){animation-name:vt-in}
 .s-err{margin:0;color:var(--red);background:var(--red-soft);border-radius:10px;padding:10px 12px;font-size:13.5px;line-height:1.45}
 .s-err[hidden]{display:none}
 .mfa [hidden],.btn[hidden]{display:none}
+
+/* v9: drag columns to reorder */
+.dboard .col.tall .ch{cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.dboard .col.tall .ch .cren{cursor:text}
+.col.cpress{transform:scale(.985);transition:transform .2s}
+.col.cdrag{position:relative;z-index:6;box-shadow:var(--sh3);border-color:var(--acc);opacity:.96;transition:none}
+body.coldrag,body.coldrag *{cursor:grabbing!important}

@@ -122,7 +122,13 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',()=>{if(t
 const BUILT=[{id:'today',name:'Today',color:'var(--acc)'},{id:'tomorrow',name:'Tomorrow',color:'var(--review)'},{id:'later',name:'Later',color:'var(--todo)'}];
 const userCats=()=>S.meta.cats||(S.meta.cats=[]);
 const DONE_COL={id:'done',name:'Done',color:'var(--done)'};
-const allCats=()=>[...BUILT,...userCats(),DONE_COL];
+function allCats(){
+ const base=[...BUILT,...userCats(),DONE_COL],order=Array.isArray(S.meta.colOrder)?S.meta.colOrder:[];
+ const byId=new Map(base.map(c=>[c.id,c])),out=order.map(id=>byId.get(id)).filter(Boolean);
+ for(const c of base)if(!out.includes(c)){const d=out.indexOf(DONE_COL);d>=0&&d===out.length-1&&c!==DONE_COL?out.splice(d,0,c):out.push(c)} // new columns go before Done
+ return out;
+}
+function setColOrder(ids){S.meta.colOrder=ids;save();render()}
 const catOf=id=>allCats().find(c=>c.id===id);
 function bucket(t){
  if(t.status==='done')return 'done';
@@ -283,7 +289,7 @@ function drow(t,showDate){
   ${showDate?`<button class="btn ghost sm" data-today="${esc(t.id)}">Move to today</button>`:''}</div>`}
 function renderView(){
  if(!ready)return;
- if(drag&&drag.on){heldRender=true;return}
+ if((drag&&drag.on)||(cdrag&&cdrag.on)){heldRender=true;return}
  const key=[sec,cur,ctab,day,dview].join('|'),same=key===ctx;ctx=key;
  const before=new Map();
  if(same&&!reduce)V.querySelectorAll('.card[data-t],.drow[data-t]').forEach(e=>{const r=e.getBoundingClientRect();if(r.width)before.set(e.dataset.t,r)});
@@ -648,12 +654,68 @@ function loadExample(){
  sec='camp';cur=c.id;saveUi();render();toast('Example campaign added');
 }
 
+/* ---------- reorder daily columns by dragging their header ---------- */
+let cdrag=null;
+V.addEventListener('pointerdown',e=>{
+ if(sec!=='daily'||dview!=='board'||e.button>0||drag||cdrag)return;
+ const h=e.target.closest('.dboard .col.tall .ch');if(!h||e.target.closest('button,input,select,textarea'))return;
+ const col=h.closest('.col');
+ cdrag={col,id:col.dataset.col,sx:e.clientX,sy:e.clientY,x:e.clientX,pid:e.pointerId,on:false,touch:e.pointerType!=='mouse'};
+ if(cdrag.touch){col.classList.add('cpress');cdrag.timer=setTimeout(()=>{if(cdrag&&!cdrag.on)cBegin()},300)}
+});
+function cCancelPending(){clearTimeout(cdrag.timer);cdrag.col.classList.remove('cpress');cdrag=null}
+addEventListener('pointermove',e=>{
+ if(!cdrag||e.pointerId!==cdrag.pid)return;cdrag.x=e.clientX;
+ if(!cdrag.on){const d=Math.hypot(e.clientX-cdrag.sx,e.clientY-cdrag.sy);if(cdrag.touch){if(d>10)cCancelPending();return}if(d<6)return;cBegin();return}
+ cMove();
+});
+addEventListener('pointerup',e=>{if(!cdrag||e.pointerId!==cdrag.pid)return;cdrag.on?cFinish():cCancelPending()});
+addEventListener('pointercancel',e=>{if(!cdrag||e.pointerId!==cdrag.pid)return;if(!cdrag.on)return cCancelPending();if(!cdrag.touch)cFinish()});
+document.addEventListener('touchmove',e=>{if(!cdrag||!cdrag.on)return;e.preventDefault();const t=e.touches[0];if(t){cdrag.x=t.clientX;cMove()}},{passive:false});
+document.addEventListener('touchend',()=>{if(cdrag&&cdrag.on&&cdrag.touch)cFinish()});
+function cBegin(){
+ const d=cdrag,r=d.col.getBoundingClientRect();d.on=true;d.col.classList.remove('cpress');d.col.classList.add('cdrag');
+ d.gx=d.x-r.left;document.body.classList.add('dragging','coldrag');
+ if(d.touch&&navigator.vibrate)try{navigator.vibrate(8)}catch(e){}
+ d.raf=requestAnimationFrame(cTick);cMove();
+}
+function cPlace(){const d=cdrag;d.col.style.transform='none';const n=d.col.getBoundingClientRect();d.col.style.transform=`translateX(${d.x-d.gx-n.left}px) rotate(1deg)`}
+function cMove(){
+ const d=cdrag;if(!d||!d.on)return;
+ const board=d.col.parentNode,others=[...board.querySelectorAll('.col.tall')].filter(c=>c!==d.col);
+ let ref=board.querySelector('.addcol');
+ for(const c of others){const r=c.getBoundingClientRect();if(d.x<r.left+r.width/2){ref=c;break}}
+ if(d.col.nextElementSibling!==ref){
+  const before=new Map(others.map(c=>[c,c.getBoundingClientRect().left]));
+  board.insertBefore(d.col,ref);
+  if(!reduce)for(const c of others){const dx=before.get(c)-c.getBoundingClientRect().left;if(Math.abs(dx)>.5)c.animate([{transform:`translateX(${dx}px)`},{transform:'none'}],{duration:260,easing:EASE})}
+ }
+ cPlace();
+}
+function cTick(){
+ const d=cdrag;if(!d||!d.on)return;
+ const b=V.querySelector('.board');if(b){const r=b.getBoundingClientRect(),e=80;let vx=0;
+  if(d.x<r.left+e)vx=-(r.left+e-d.x)/4;else if(d.x>r.right-e)vx=(d.x-(r.right-e))/4;
+  if(vx){const o=b.scrollLeft;b.scrollLeft+=Math.max(-20,Math.min(20,vx));if(b.scrollLeft!==o)cMove()}}
+ d.raf=requestAnimationFrame(cTick);
+}
+function cFinish(){
+ const d=cdrag;cdrag=null;cancelAnimationFrame(d.raf);clearTimeout(d.timer);
+ document.body.classList.remove('dragging','coldrag');suppress=true;setTimeout(()=>suppress=false,80);
+ const ids=[...d.col.parentNode.querySelectorAll('.col.tall')].map(c=>c.dataset.col),was=allCats().map(c=>c.id);
+ const end=()=>{d.col.classList.remove('cdrag');d.col.style.transition='';d.col.style.transform='';
+  if(J(ids)!==J(was))setColOrder(ids);else if(heldRender){heldRender=false;renderView()}};
+ if(reduce){end();return}
+ d.col.style.transition='transform .28s cubic-bezier(.32,.72,0,1)';d.col.style.transform='none';
+ let fired=false;const go=()=>{if(!fired){fired=true;end()}};d.col.addEventListener('transitionend',go,{once:true});setTimeout(go,320);
+}
+
 /* ---------- daily categories: menu, rename, add, delete ---------- */
 const CM=$('#cmenu');
 function openCatMenu(btn){
- const id=btn.dataset.cmenu,i=userCats().findIndex(c=>c.id===id);if(i<0)return;
+ const id=btn.dataset.cmenu;if(!userCats().some(c=>c.id===id))return;
  if(!CM.hidden&&CM.dataset.id===id){closeCatMenu();return}
- const n=userCats().length;
+ const ids=allCats().map(c=>c.id),i=ids.indexOf(id),n=ids.length;
  CM.innerHTML=[['rename','Rename'],i>0&&['left','Move left'],i<n-1&&['right','Move right'],['delete','Delete category']].filter(Boolean)
   .map(([k,l])=>`<button type="button" data-cm="${k}" data-id="${esc(id)}" class="${k==='delete'?'danger':''}">${l}</button>`).join('');
  CM.dataset.id=id;CM.hidden=false;
@@ -666,7 +728,7 @@ function closeCatMenu(){CM.hidden=true;CM.dataset.id=''}
 function catAction(k,id){
  closeCatMenu();const list=userCats(),i=list.findIndex(c=>c.id===id);if(i<0)return;
  if(k==='rename'){renaming=id;renderView();return}
- if(k==='left'||k==='right'){const j=k==='left'?i-1:i+1;[list[i],list[j]]=[list[j],list[i]];save();render();return}
+ if(k==='left'||k==='right'){const ids=allCats().map(c=>c.id),a=ids.indexOf(id),j=k==='left'?a-1:a+1;if(j<0||j>=ids.length)return;[ids[a],ids[j]]=[ids[j],ids[a]];setColOrder(ids);return}
  if(k==='delete'){
   const c=list[i],moved=daily().filter(t=>t.cat===id);
   list.splice(i,1);for(const t of moved){t.cat='';t.updated=Date.now()}save();render();
@@ -815,7 +877,7 @@ async function readRemote(){
  return{sha:j.sha,data};
 }
 async function writeRemote(m,sha){
- const doc={app:'flowboard',v:DATA_VERSION,saved:new Date().toISOString(),state:{campaigns:m.campaigns,tasks:m.tasks,items:m.items,meta:{cats:m.cats}}};
+ const doc={app:'flowboard',v:DATA_VERSION,saved:new Date().toISOString(),state:{campaigns:m.campaigns,tasks:m.tasks,items:m.items,meta:{cats:m.cats,colOrder:m.order}}};
  const r=await gh('/contents/'+SYNC_FILE,{method:'PUT',body:{message:'Sync '+new Date().toISOString().slice(0,16).replace('T',' '),content:b64e(JSON.stringify(doc,null,1)),...(sha?{sha}:{})}});
  if(r.status===409||r.status===422)return false; // someone else saved first: merge again
  if(!r.ok)throw new GhErr('GitHub error '+r.status,r.status);
@@ -825,7 +887,7 @@ const J=x=>x===undefined?undefined:JSON.stringify(x);
 function snapLocal(){
  const c=JSON.parse(JSON.stringify({tasks:S.tasks,campaigns:S.campaigns,items:S.items}));
  for(const [id,t] of Object.entries(c.tasks))if(id===openId&&!String(t.title||'').trim())delete c.tasks[id]; // a task still being created
- c.cats=JSON.parse(JSON.stringify(S.meta.cats||[]));return c;
+ c.cats=JSON.parse(JSON.stringify(S.meta.cats||[]));c.order=JSON.parse(JSON.stringify(S.meta.colOrder||[]));return c;
 }
 function unionBy(a=[],b=[],key,base=[]){
  const gone=new Set(base.map(key)),seen=new Map();
@@ -850,8 +912,8 @@ function mergeCol(b={},l={},r={},kind){
  return out;
 }
 function merge3(b,l,r){
- const bc=J(b.cats||[]),cats=J(l.cats)!==bc?l.cats:r.cats;
- return{tasks:mergeCol(b.tasks,l.tasks,r.tasks,'tasks'),campaigns:mergeCol(b.campaigns,l.campaigns,r.campaigns),items:mergeCol(b.items,l.items,r.items),cats:cats||[]};
+ const bc=J(b.cats||[]),cats=J(l.cats)!==bc?l.cats:r.cats,bo=J(b.order||[]),order=J(l.order||[])!==bo?l.order:r.order;
+ return{order:order||[],tasks:mergeCol(b.tasks,l.tasks,r.tasks,'tasks'),campaigns:mergeCol(b.campaigns,l.campaigns,r.campaigns),items:mergeCol(b.items,l.items,r.items),cats:cats||[]};
 }
 function applyMerged(m,snap){ // only touch records the user hasn't changed while this sync was running
  let changed=false;
@@ -861,6 +923,7 @@ function applyMerged(m,snap){ // only touch records the user hasn't changed whil
   if(m[k][id]===undefined)delete S[k][id];else S[k][id]=m[k][id];changed=true;
  }
  if(J(S.meta.cats||[])===J(snap.cats)&&J(m.cats)!==J(snap.cats)){S.meta.cats=m.cats;changed=true}
+ if(J(S.meta.colOrder||[])===J(snap.order)&&J(m.order)!==J(snap.order)){S.meta.colOrder=m.order;changed=true}
  if(!changed)return;
  applying=true;flushSave();applying=false;render();
  if(openId){if(!S.tasks[openId])hideDrawer();else{const t=S.tasks[openId],ae=document.activeElement;
@@ -900,7 +963,7 @@ async function runSync(){
    if(rem.data&&(rem.data.v||0)>DATA_VERSION)throw new GhErr('Another device has a newer version of Flowboard. Reload this page to update it.',0);
    const base=(await iget('state','syncbase'))||{tasks:{},campaigns:{},items:{},cats:[]};
    const snap=snapLocal(),rs=rem.data?migrate(rem.data.state):null;
-   const remote=rs?{tasks:rs.tasks,campaigns:rs.campaigns,items:rs.items,cats:rs.meta.cats||[]}:{tasks:{},campaigns:{},items:{},cats:[]};
+   const remote=rs?{tasks:rs.tasks,campaigns:rs.campaigns,items:rs.items,cats:rs.meta.cats||[],order:rs.meta.colOrder||[]}:{tasks:{},campaigns:{},items:{},cats:[],order:[]};
    const m=merge3(base,snap,remote);
    applyMerged(m,snap);
    await syncFiles(m);
